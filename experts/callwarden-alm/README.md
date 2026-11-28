@@ -46,6 +46,10 @@ python tools/mount.py --apply
 - **不绕过任何门禁**。跳过 G1-G6 会让证据链失效，本团明确拒绝这类请求。
 - **reviewer 与 executor 身份必须不同**（`agent_instance_id` 和 `session_id` 都要不同），否则 daemon 的角色独立性门禁会拒绝认领。
 
+## 运行记录
+
+- [短任务模式 runbook](docs/runbook-short-task-mode.md)：worker 反复被平台回收/客户端资源紧张时，主理人把整单派工改为「每轮一个 step + 立即 commit + 精确状态唤醒」的运行方式与实测效果（2026-11-27 夜间 REQ-07 实战沉淀）。
+
 ## 使用示例
 
 - 我要给 callwarden 加一个新功能：先做需求澄清和任务拆解，再实现、独立评审、验收取证，最后按 daemon 治理关单。
