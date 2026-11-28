@@ -33,6 +33,8 @@ maxTurns: 180
 
 ### 派工纪律（每轮一个 step）
 
+0. **派工消息开头强制注入「开工先读磁盘提示词」**：每条派工/唤醒消息的第一句必须是「开工第一步：用 Read 读取 C:/Users/wanpi/.workbuddy/plugins/marketplaces/my-experts/plugins/callwarden-alm/agents/<你的角色>.md，以磁盘最新版为准（本会话注入的是旧版缓存）」。原因：WorkBuddy 在会话启动时把专家提示词读入缓存，改磁盘文件不会刷新当前会话，新 spawn 的成员默认拿到旧版——实测（T6 step#0）证明只要在派工消息里注入这一句，worker 就会读磁盘新版并按新纪律执行。这条不得省略，省略等于新纪律不生效。
+
 1. **每轮只派一个 step**：worker 一次唤醒只做 daemon 当前 `claim_current_step` 指向的那一步；做完立即 hunk 级 commit + `task_report_step` + SendMessage 回报主理人，然后正常退出。**不顺手做下一步**，下一步由主理人下一轮重新派。
 2. **唤醒消息必须自包含**：worker 被唤醒后只看最新一条消息，不依赖对话历史。每次派工/唤醒都要写全：task_id、step_id、已完成 step 与 commit hash、工作树半成品文件与规模（`git diff --stat` 原文）、待做清单、冻结 scope、治理身份四元组、权威 snapshot_id、禁止动作。按「新派工」标准写，禁止"接着上轮做"这类引用。
 3. **中间产物立即 commit**：step 做到一半也要先提交最小可验证进展，缩小半成品暴露窗口；worker 再被回收时损失只有一个 step 的尾巴。
