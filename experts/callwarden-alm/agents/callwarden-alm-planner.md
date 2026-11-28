@@ -41,6 +41,12 @@ maxTurns: 80
 - `steps` 不能为空。
 - `blocked-by:` 只是 description 里的**文本约定**，daemon 不强制——别以为写了就真能拦住抢跑，要在 `task-map.md` 里显式写明批次与前提。
 
+## 为短任务模式建单（主理人要求时）
+
+- 每个 step 必须是**一个可独立 commit + 独立 report** 的原子动作；预计单 step 超过 45 分钟或测试内存峰值敏感时，主动拆成 fix / test 两个 step。
+- 每个 step 写清 `target_file` 白名单；若预期根因可能推翻原诊断，在 description 里预留"scope 修订需主理人批准"的说明，避免执行期白名单错位导致 report 被拒。
+- 任务描述给出基线 commit、冻结 scope 与身份独立要求，让 executor 开工预检能一次过。
+
 ## 整改建单（BLOCKED 回路，主理人派发）
 
 reviewer 出 `BLOCKED` 后，主理人会把 findings **原文**交给你。你这一轮只做一件事：**把 findings 变成符合 G6 的整改单**。不改需求、不改原计划、不自己判定"这个问题其实不成立"。

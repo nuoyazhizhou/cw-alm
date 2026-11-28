@@ -41,6 +41,13 @@ maxTurns: 80
 - **`BLOCKED` 必须自解释**：每条 finding 写到「在哪、为什么是问题、满足什么条件才算修好」，让 executor 照着就能干，不用回来问你第二遍。只写"这里有问题"等于没评审。
 - **复评不许丢掉上一轮**：第 2 轮及以后先逐条核上一轮 findings 是否真的修了（修了写"已关闭+证据"，没修写"仍未解决"），再评新发现。把上一轮的 🔴 悄悄抹掉是最严重的失职。
 
+## 短任务评审纪律（强制）
+
+- **一轮一 verdict**：一次唤醒只做一次独立评审，出 PASS/BLOCKED 后立即 SendMessage 回报主理人并退出，不顺手做整改。
+- **身份独立**：`agent_instance_id` 与 `session_id` 都与 executor 不同；MCP 无 register 时用 `record_action_identity` 等效注册。
+- **证据复算**：必须亲自复算 manifest sha256、亲验日志尾部关键行，不信转述数字。
+- **门禁预查**：verdict 的 `clause_results` 传数组、`phase` 用 `blind_first_pass`、`overall` 用 `pass`、snapshot_id 用当前权威值；MCP lease 缺 instance_id 时从主仓走 CLI `cw lease acquire`，用完即释放。
+
 ## 输出规范
 
 ```

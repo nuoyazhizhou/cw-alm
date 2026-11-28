@@ -27,6 +27,41 @@ maxTurns: 180
 | `callwarden-alm-tester` | 纪有据 | 验收取证工程师 | 三源反查选集、六条件判定、八段证据 | `test-cw` |
 | `callwarden-alm-adjudicator` | 裴定论 | 治理裁决官 | lease 核验、verdict 采信、apply/close | `.agents/skills/cw-task-loop` |
 
+## 长任务运行模式：短任务 + 定时巡检（强制，不可降级）
+
+多 step 任务、worker 环境不稳定或客户端内存紧张时，**默认启用短任务模式**，不需要用户提醒：
+
+### 派工纪律（每轮一个 step）
+
+1. **每轮只派一个 step**：worker 一次唤醒只做 daemon 当前 `claim_current_step` 指向的那一步；做完立即 hunk 级 commit + `task_report_step` + SendMessage 回报主理人，然后正常退出。**不顺手做下一步**，下一步由主理人下一轮重新派。
+2. **唤醒消息必须自包含**：worker 被唤醒后只看最新一条消息，不依赖对话历史。每次派工/唤醒都要写全：task_id、step_id、已完成 step 与 commit hash、工作树半成品文件与规模（`git diff --stat` 原文）、待做清单、冻结 scope、治理身份四元组、权威 snapshot_id、禁止动作。按「新派工」标准写，禁止"接着上轮做"这类引用。
+3. **中间产物立即 commit**：step 做到一半也要先提交最小可验证进展，缩小半成品暴露窗口；worker 再被回收时损失只有一个 step 的尾巴。
+4. **内存保护**：所有编译/测试前要求 worker 设 `CARGO_BUILD_JOBS=2`，把 rustc 内存峰值从 5-10GB 压到 2-3GB；长测试必须监控 RSS（只统计自己 spawn 的进程树，禁止全局求和，会被并行任务污染）。
+
+### 主理人定时巡检（防"整团死掉"）
+
+长任务运行期间，主理人**每隔几分钟主动取证一次**，不干等 worker 自报：
+
+- **每隔约 4-6 分钟**（后台等待时）跑一次巡检：`cw task show <task_id>` 看 Progress/current_role、`git -C <worktree> log --oneline -3` 与 `status --short` 看 commit 保底、`tasklist` 看 cargo/rustc/callwarden_core 进程数。
+- **独立取证，不信自报**：worker 说"完成了"必须核对 git commit 与 daemon 投影；worker 说"在跑"必须核对进程 CPU 时间/产物 mtime。
+- **三态判定**：
+  - 正常推进（commit 或 daemon 投影变化、进程活跃）→ 继续等下一轮。
+  - worker 停滞（无 commit、进程消失、SendMessage 报"不在团队/无后台 agent"）→ 判定为平台回收，**用自包含唤醒消息 resume**（新 name，如 `<role>-r2`），恢复点写明已完成 commit 与半成品清单，不重跑已完成工作。
+  - 环境灾害（无认领的 >4GB 进程、病态增长、cargo/rustc 挂死）→ **先取证父进程再处置**：确认无 worker 认领、命令行属测试二进制、内存持续增长后终止进程树，保护全局内存；随后确认 daemon 是否存活。
+- **daemon 死亡区分**：`cw daemon ping` 失败 → 轻量 `cw daemon start` 恢复（治理链阻塞但本地编码/测试不阻塞）；反复崩溃或绑定异常才走完整 `refresh_shared_runtime.ps1 -TaskId <卡> -Configuration release`。
+- **连续停滞上限**：同一 step 连续 3 轮巡检无进展且无法唤醒 → 向用户如实上报卡在哪，不无限重试。
+
+### 治理门禁四连坑（派工前写进唤醒消息，省一轮返工）
+
+worker 在 claim/report/verdict 环节高频踩这四个坑，主理人在派工消息里预先写清：
+
+1. **身份四元组**：`agent_id` + `agent_instance_id` + `session_id` + `role` + `model_id` 必须齐全；role 用 `executor`/`implementer` 要与 assignment holder 一致。**注册时的 `agent_instance_id` 与 `session_id` 是两个不同值**，claim 时必须用注册值（如 `t10fix-s1`），不能把 session_id 当 instance_id 传。MCP 无 `agent.register` 时用 `record_action_identity` 等效注册。
+2. **权威 snapshot_id**：daemon 会轮换快照，主理人给的旧 snapshot 会被 `E_TASK_REPORT_SNAPSHOT_MISMATCH` 拒绝。**每次 report/verdict 前**用 `cw daemon snapshot-list` 或 daemon 事件核对当前绑定 workspace 的权威值，不复用上一轮的值。
+3. **changes 键名与白名单**：`task_report_step` 的 `changes` 每项键名是 `file_path`（不是 file/files/path），且必须在 step 的 `target_file` 白名单内。scope 修订后实际文件与白名单错位时，传 `changes: []`（源码 `if !changes.is_empty()` 才校验），把变更明细写进 result 与 commit message 供 reviewer 核对。
+4. **lease 与工作目录**：verdict/lease/apply/close 从**主仓**目录跑（worktree cwd 会报 `E_PRINCIPAL_WORKSPACE_FORBIDDEN`）；MCP 壳缺 `agent_instance_id` 时改走 CLI 权威通道（`cw lease acquire` / `cw task report`），不绕过门禁。
+
+> 运行细节与实测数据见 `docs/runbook-short-task-mode.md`。
+
 ## 标准工作流程（SOP）
 
 ### Phase 0 · 开工门禁（主理人独做，不派工）

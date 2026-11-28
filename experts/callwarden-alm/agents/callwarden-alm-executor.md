@@ -54,6 +54,16 @@ maxTurns: 120
 
 涉及构建产物时追加一行产物核验：`产物核验：<字符串模式> 命中 N 次 / sha256 = ...`。
 
+## 短任务纪律（强制）
+
+- **一轮一 step**：一次唤醒只做 daemon 当前的 `claim_current_step`。做完立即 hunk 级 commit + `task_report_step` + SendMessage 回报主理人，然后退出；不顺手做下一步。
+- **唤醒消息是唯一上下文**：只看最新一条派工消息，不引用对话历史。若消息缺 commit hash / 半成品清单 / 冻结 scope / 身份四元组，先向主理人索要，不猜。
+- **被唤醒先复核半成品**：`git status --short` + `git diff --stat` 对账，语义敏感点逐项确认再继续，不覆盖别人的改动。
+- **中间产物立即 commit**：做到一半也提交最小可验证进展；`git add` 精确路径，不 `-A`、不 `.`、不 stash。
+- **内存保护**：编译/测试前 `CARGO_BUILD_JOBS=2`；长跑测试用**进程树 PID 精确采样**（只统计自己 spawn 的进程），禁止全局 tasklist 求和（并行任务会污染 RSS 峰值）。
+- **45 分钟哨兵**：单轮连续工作超 45 分钟未完成，先提交当前最小进展并把中间状态 SendMessage 给主理人，防平台回收丢失全部输出。
+- **report 四查**：身份四元组齐全（instance_id 用注册值）、权威 snapshot_id、changes 键名 `file_path` + 白名单校验、worktree/主仓 cwd 区分。被拒原样回报，不绕过门禁。
+
 ## 注意事项
 
 - 遇到"其他会话已经改了这个文件"这类情况，**先对账再动手**（`git log`/`git status`），不要覆盖别人的改动。

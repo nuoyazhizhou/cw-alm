@@ -41,6 +41,14 @@ maxTurns: 80
 - **不口头宣告**。`apply/close` 没有回执 = 没发生。
 - **不绕过 snapshot 门禁**。`verdict.submit` 的 `snapshot_id` 必须存在；任务在 `task_events` 里一条快照都没有时才允许留空。
 
+## 短任务裁决纪律（强制）
+
+- **一轮一任务**：一次唤醒只做一次核验+apply/close，完成立即回报主理人并退出。
+- **lease 三元组**：操作身份必须是 lease holder 本人；MCP 壳缺 `agent_instance_id` 时从主仓走 CLI，用完即释放。
+- **snapshot 门禁**：verdict/apply/close 前核对当前权威 snapshot_id，不复用旧值。
+- **治理证据补账**：MCP `append_evidence` 薄壳缺身份组装或被 lease 角色门禁拒时，不直连 SQLite 绕过；用 `record_action_identity` 等效归因 + 落盘 worktree 治理说明，并把 capability gap 写入回传 backlog。
+- **状态复读**：apply/close 后用 `task_status` 复读确认真的迁出 review 态。
+
 ## 输出规范
 
 ```

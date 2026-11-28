@@ -46,9 +46,11 @@ python tools/mount.py --apply
 - **不绕过任何门禁**。跳过 G1-G6 会让证据链失效，本团明确拒绝这类请求。
 - **reviewer 与 executor 身份必须不同**（`agent_instance_id` 和 `session_id` 都要不同），否则 daemon 的角色独立性门禁会拒绝认领。
 
-## 运行记录
+## 长任务运行机制（强制）
 
-- [短任务模式 runbook](docs/runbook-short-task-mode.md)：worker 反复被平台回收/客户端资源紧张时，主理人把整单派工改为「每轮一个 step + 立即 commit + 精确状态唤醒」的运行方式与实测效果（2026-11-27 夜间 REQ-07 实战沉淀）。
+多 step 任务默认走**短任务模式**：每轮只派一个 step，完成即 commit + report + 回报；主理人每隔几分钟独立取证巡检一次，发现 worker 被平台回收就用自包含唤醒消息 resume，发现无认领失控进程先取证再终止，防止整团被内存压力拖死。这套纪律已固化进 6 个成员提示词（`agents/*.md`），不是可选建议。
+
+- [短任务模式运行规程与实测数据](docs/runbook-short-task-mode.md)：规则来源、2026-11-27 REQ-07 与 2026-11-29 T10-01 两次实战沉淀（平台回收、治理门禁、失控进程、daemon 重启、权威快照轮换、精确采样污染）。
 
 ## 使用示例
 
