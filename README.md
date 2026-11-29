@@ -20,7 +20,7 @@ cw-alm/
 │   ├── requirements-cw/        需求端 R0→R4（澄清→可视化→符号锚定→契约卡→注入）
 │   ├── code-review-cw/         审查端（图谱选靶→只读审查→建单，PASS/BLOCKED）
 │   └── test-cw/                验收端（六条件判据 + 八段证据 + 冻结冒烟集）
-├── experts/callwarden-alm/     WorkBuddy 专家团：6 人格 + plugin.json + 头像
+├── experts/callwarden-alm/     六个可跨宿主使用的角色 + 共享派工规程 + WorkBuddy 适配
 ├── references/                 AGENTS.md 注入段单一源（3 个 snippet，两边共读）
 ├── tools/
 │   ├── check_packages.py       结构自检（frontmatter / references / 门禁单一源 / smoke / 注入）
@@ -38,8 +38,7 @@ cw-alm/
 | `.agents/skills/*`（角色环协议） | **callwarden** | 被 `tests/test_role_prompt_skill.py` 跨产物契约锁定：与 4 份 role 模板、`AGENTS.md`、`docs/agent-usage-guide.md`、`scripts/validate_template_compliance.py` 同源校验。搬走会让该门禁退化成假门禁 |
 | daemon / RPC / error code | **callwarden** | 服务端行为 |
 
-人格文件里对角色技能的引用是**活体路径引用**（指向 callwarden 仓），不复制副本——
-与 `novel-architect` 引用 `C:\git_work\大纲` 的做法一致：改了原著，约束自动同步。
+六个角色和派工规程可以在支持文件读取的任意 agent 会话加载，统一的启动与交接方式见[角色包入口](experts/callwarden-alm/README.md)。角色技能按来源引用 CallWarden 仓，治理协议与权限由原入口提供。WorkBuddy 可通过宿主适配原生加载同一套文件。
 
 ## 挂载矩阵
 
@@ -47,11 +46,12 @@ cw-alm/
 |---|---|---|
 | WorkBuddy 技能 | `~/.workbuddy/skills/<pkg>/` | `python tools/mount.py --apply --host skills` |
 | WorkBuddy 专家团 | `~/.workbuddy/plugins/marketplaces/my-experts/plugins/callwarden-alm/` + `plugins/cache/my-experts/callwarden-alm/<ver>/` | `python tools/mount.py --apply --host expert` |
+| 独立 agent 会话 | 从仓库或分发目录读取角色文件与规程 | [角色包入口](experts/callwarden-alm/README.md) |
 | OpenAI Codex | `~/.codex/skills/<pkg>/`（技能本体）+ `~/.codex/AGENTS.md` 注入段 | `powershell -File skills/<pkg>/install.ps1` / `python tools/mount.py --apply --host codex` |
 | Claude Code | `~/.claude/skills/<pkg>/` | `powershell -File skills/<pkg>/install.ps1` |
 | Trae CN | `~/.trae-cn/skills/<pkg>/`（目录存在才装） | 同上 |
 
-专家团必须**两处都写**：应用实际加载的是 `cache/` 副本，只写 `marketplaces/` 不生效。
+WorkBuddy 原生挂载同步市场目录和版本化 `cache/`。新会话从缓存副本加载专家包。
 `mount.py` 已按 `plugin.json` 的 version 自动算出 cache 目录名。
 
 `~/.codex/AGENTS.md` 里三段常驻指令的正文只存在 `references/agents-md-snippet-<pkg>.md`，
@@ -70,7 +70,7 @@ python tools/mount.py --check-source    # 只校验仓内可合成，不依赖�
 python tools/mount.py --check --json    # CI 解析用
 ```
 
-专家包另有官方校验器，但它要求包**位于专家市场目录下**，故只能对挂载点跑：
+WorkBuddy 的专家管理器可在专家市场目录下校验已挂载的包。
 
 ```bash
 python <expert-manager>/scripts/validate_expert.py \

@@ -54,8 +54,8 @@
       "en": "I want to add a new feature to callwarden: clarify and break down the requirement, then implement, independently review, capture acceptance evidence, and close it under daemon governance."
     },
     {
-      "zh": "审查 callwarden 最近的改动：用调用图选靶，输出分级报告，并把要动作的发现建成任务单。",
-      "en": "Review the recent callwarden changes: pick targets from the call graph, output a graded report, and file every actionable finding as a task."
+      "zh": "审查 CallWarden 最近的改动。用调用图选靶，输出分级报告和每条发现的整改归属。",
+      "en": "Review the recent CallWarden changes. Use the call graph to pick targets, grade the findings, and identify who should address each finding."
     },
     {
       "zh": "对某个 AC 跑验收：选最小充分测试集，按六条件判定，补齐八段证据。",
