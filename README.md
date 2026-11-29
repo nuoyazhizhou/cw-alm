@@ -48,11 +48,25 @@ cw-alm/
 | WorkBuddy 专家团 | `~/.workbuddy/plugins/marketplaces/my-experts/plugins/callwarden-alm/` + `plugins/cache/my-experts/callwarden-alm/<ver>/` | `python tools/mount.py --apply --host expert` |
 | 独立 agent 会话 | 从仓库或分发目录读取角色文件与规程 | [角色包入口](experts/callwarden-alm/README.md) |
 | OpenAI Codex | `~/.codex/skills/<pkg>/`（技能本体）+ `~/.codex/AGENTS.md` 注入段 | `powershell -File skills/<pkg>/install.ps1` / `python tools/mount.py --apply --host codex` |
+| Codex 原生专家团 | `~/.codex/agents/callwarden-alm-*.toml` + `~/.codex/skills/callwarden-alm/` | `python tools/mount.py --apply --host codex-expert` |
 | Claude Code | `~/.claude/skills/<pkg>/` | `powershell -File skills/<pkg>/install.ps1` |
 | Trae CN | `~/.trae-cn/skills/<pkg>/`（目录存在才装） | 同上 |
 
 WorkBuddy 原生挂载同步市场目录和版本化 `cache/`。新会话从缓存副本加载专家包。
 `mount.py` 已按 `plugin.json` 的 version 自动算出 cache 目录名。
+
+### Codex 原生调用
+
+在仓库根目录安装并检查。
+
+```sh
+python tools/mount.py --apply --host codex-expert
+python tools/mount.py --check --host codex-expert
+```
+
+新开 Codex 会话后，发送 `$callwarden-alm 请 Team Lead 编排这个需求：…`。指定某个角色时，可发送 `$callwarden-alm 用 Reviewer 检查这个提交：…`，也可以直接要求启动原生子代理 `callwarden-alm-reviewer`。
+
+六个原生代理从本仓的共用角色包生成，安装副本包含角色 Markdown 和派工规程。更新源码后重跑安装命令。目标目录默认是 `~/.codex`，也支持自身环境配置的 `CODEX_HOME`。这一安装入口只管理专家团所用文件。CallWarden 治理动作仍由当前会话的连接器和授权决定。 [Codex 自定义代理文档](https://learn.chatgpt.com/docs/agent-configuration/subagents#custom-agents)
 
 `~/.codex/AGENTS.md` 里三段常驻指令的正文只存在 `references/agents-md-snippet-<pkg>.md`，
 `install.ps1` 和 `mount.py --host codex` 都读它，不再各存一份。这个收敛修掉了一个真实缺陷：

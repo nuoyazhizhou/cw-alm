@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""把本仓的技能包与专家团挂载到 WorkBuddy，并检出轨。
+"""挂载本仓的技能包与专家团到各宿主，并检查漂移。
 
 为什么需要它：WorkBuddy 只从固定路径加载（`~/.workbuddy/skills`、
 `~/.workbuddy/plugins/marketplaces/*/plugins/*` → `cache`），**仓库本身不能当加载路径**。
@@ -22,8 +22,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 EXIT_OK = 0
@@ -42,7 +44,7 @@ WB_CACHE = WB_HOME / "plugins" / "cache" / "my-experts"
 
 # Codex 的 AGENTS.md 注入段也收敛到仓根同一份单一源：
 # 以前三个 install.ps1 各存一份正文，改了技能却忘了改常驻指令是常态。
-CODEX_HOME = Path.home() / ".codex"
+CODEX_HOME = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser().resolve()
 CODEX_AGENTS = CODEX_HOME / "AGENTS.md"
 SNIPPETS = REPO_ROOT / "references"
 
@@ -52,6 +54,10 @@ EXTRA_FILES = ("README.md",)
 GATES_NAME = "cw-gates.md"
 EXPERT_NAME = "callwarden-alm"
 EXPERT_PLUGIN = Path(".codebuddy-plugin") / "plugin.json"
+EXPERT_ROLES = ("team-lead", "planner", "executor", "reviewer", "tester", "adjudicator")
+CODEX_EXPERT_SKILL = REPO_ROOT / "tools" / "codex" / "SKILL.md"
+CODEX_AGENT_MARKER = b"# Managed by cw-alm tools/mount.py\n"
+CODEX_SKILL_MARKER = b"<!-- cw-alm:managed-native-entry -->"
 
 # `.in_use/<pid>` 是应用运行时的占用标记，不是包内容；参与比对会制造假漂移。
 SKIP_DIRS = frozenset({"__pycache__", ".in_use"})
@@ -107,6 +113,82 @@ def expert_version() -> str:
     except (OSError, ValueError):
         return ""
     return str(data.get("version") or "")
+
+
+def codex_expert_plan(codex_home: Path) -> dict[Path, bytes]:
+    """用 WorkBuddy 共用的角色文件生成 Codex 原生注册和可读取的副本。"""
+    skill = codex_home / "skills" / EXPERT_NAME
+    bundle = skill / "references" / "role-pack"
+    sources = _expert_plan()
+    shared = {
+        rel: src for rel, src in sources.items()
+        if rel == "README.md" or rel.startswith(("agents/", "docs/"))
+    }
+    protocol = "docs/dispatch-protocol.md"
+    if protocol not in shared:
+        raise ValueError(f"专家团缺少 {protocol}")
+    plan = {bundle / rel: src.read_bytes() for rel, src in shared.items()}
+    for role in EXPERT_ROLES:
+        name = f"{EXPERT_NAME}-{role}"
+        rel = f"agents/{name}.md"
+        if rel not in shared:
+            raise ValueError(f"专家团缺少 {rel}")
+        frontmatter = shared[rel].read_text(encoding="utf-8-sig").split("---\n", 2)
+        if len(frontmatter) != 3 or frontmatter[0]:
+            raise ValueError(f"无效的专家角色 frontmatter：{rel}")
+        fields = {}
+        for line in frontmatter[1].splitlines():
+            key, _, value = line.partition(":")
+            if key in ("name", "description"):
+                fields[key] = value.strip()
+        if fields.get("name") != name or not fields.get("description"):
+            raise ValueError(f"专家角色 name/description 缺失或与注册 ID 不符：{rel}")
+        instructions = (
+            f"你是原生子代理 {name}。开工须读取同一角色包中的下列原件并按其职责执行。\n"
+            f"角色文件：{(bundle / rel).as_posix()}\n"
+            f"共享派工与交接规程：{(bundle / protocol).as_posix()}\n"
+            "将上级给出的任务、目标仓库和读写范围视为本轮边界。"
+            "Codex 子代理身份不等同于 CallWarden 注册身份。"
+            "模拟和只读任务只做获准的工作，治理动作以独立授权和权威回执为准。"
+        )
+        values = {"name": name, "description": fields["description"], "developer_instructions": instructions}
+        toml = "\n".join(f"{key} = {json.dumps(value, ensure_ascii=False)}" for key, value in values.items())
+        plan[codex_home / "agents" / f"{name}.toml"] = CODEX_AGENT_MARKER + (toml + "\n").encode("utf-8")
+    entry = CODEX_EXPERT_SKILL.read_bytes()
+    if CODEX_SKILL_MARKER not in entry:
+        raise ValueError(f"原生入口缺少安装标记：{CODEX_EXPERT_SKILL}")
+    plan[skill / "SKILL.md"] = entry
+    return plan
+
+
+def sync_codex_expert(codex_home: Path, write: bool) -> tuple[int, list[str]]:
+    plan = codex_expert_plan(codex_home)
+    entry = codex_home / "skills" / EXPERT_NAME / "SKILL.md"
+    if write and entry.is_file() and CODEX_SKILL_MARKER not in entry.read_bytes():
+        raise ValueError(f"保留已有自定义技能：{entry}")
+    pending = {}
+    problems = []
+    for dest, expected in plan.items():
+        old = dest.read_bytes() if dest.is_file() else None
+        if old == expected:
+            continue
+        if write and old is not None and dest.parent == codex_home / "agents":
+            if not old.startswith(CODEX_AGENT_MARKER):
+                raise ValueError(f"保留已有自定义代理：{dest}")
+        pending[dest] = expected
+        reason = "缺失" if old is None else "内容不同"
+        problems.append(f"{reason} {dest.relative_to(codex_home).as_posix()}")
+    if write:
+        for dest, data in pending.items():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as stream:
+                staged = Path(stream.name)
+                stream.write(data)
+            try:
+                staged.replace(dest)
+            finally:
+                staged.unlink(missing_ok=True)
+    return len(plan), problems
 
 
 def diff(plan: dict[str, Path], dest: Path) -> list[str]:
@@ -232,14 +314,14 @@ def targets(host: str) -> list[tuple[str, Path, dict[str, Path]]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="挂载技能包与专家团到 WorkBuddy，并检出轨")
+    parser = argparse.ArgumentParser(description="挂载跨宿主技能包与专家团，并检查漂移")
     parser.add_argument("--check", action="store_true", help="只比对不落盘（默认行为）")
     parser.add_argument("--apply", action="store_true", help="写入落点")
     parser.add_argument(
         "--host",
         default="all",
-        choices=("all", "skills", "expert", "codex"),
-        help="只处理某类目标（codex=AGENTS.md 注入段）",
+        choices=("all", "skills", "expert", "codex", "codex-expert"),
+        help="只处理某类目标（codex=AGENTS.md 注入段，codex-expert=原生代理与调用技能）",
     )
     parser.add_argument(
         "--check-source",
@@ -258,7 +340,7 @@ def main(argv: list[str] | None = None) -> int:
     if not SKILLS_ROOT.is_dir():
         print(f"失败：找不到技能根 {SKILLS_ROOT}", file=sys.stderr)
         return EXIT_VIOLATION
-    if args.host in ("all", "expert") and not EXPERT_ROOT.is_dir():
+    if args.host in ("all", "expert", "codex-expert") and not EXPERT_ROOT.is_dir():
         print(f"失败：找不到专家团 {EXPERT_ROOT}", file=sys.stderr)
         return EXIT_VIOLATION
     if args.host in ("all", "codex") and not SNIPPETS.is_dir():
@@ -271,6 +353,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             plans = {pkg: _skill_plan(pkg) for pkg in PACKAGES}
             plans[EXPERT_NAME] = _expert_plan()
+            codex_files = len(codex_expert_plan(CODEX_HOME))
         except (OSError, ValueError) as exc:
             print(f"失败：{exc}", file=sys.stderr)
             return EXIT_VIOLATION
@@ -280,6 +363,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"失败：{name} 源文件不存在：{', '.join(missing)}", file=sys.stderr)
                 return EXIT_VIOLATION
             print(f"SOURCE OK {name:<24} files={len(plan)}")
+        print(f"SOURCE OK {'codex-expert':<24} files={codex_files}")
         return EXIT_OK
 
     results = []
@@ -304,6 +388,18 @@ def main(argv: list[str] | None = None) -> int:
             written = agents_apply()
             print(f"APPLY {'codex/AGENTS.md':<46} sections={written}")
 
+    if args.host in ("all", "codex-expert"):
+        try:
+            count, problems = sync_codex_expert(CODEX_HOME, args.apply)
+        except (OSError, ValueError) as exc:
+            print(f"失败：{exc}", file=sys.stderr)
+            return EXIT_VIOLATION
+        drifted += bool(problems)
+        results.append({"target": "codex-expert", "path": str(CODEX_HOME),
+                        "files": count, "ok": not problems, "problems": problems})
+        if args.apply:
+            print(f"APPLY {'codex-expert':<46} files={count}")
+
     for label, dest, plan in targets(args.host):
         problems = diff(plan, dest)
         drifted += bool(problems)
@@ -324,7 +420,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"       - {r['target']}: {p}", file=sys.stderr)
 
     if args.apply:
-        print(f"\n挂载完成：{len(results)} 个落点 → {WB_HOME}")
+        print(f"\n挂载完成：{len(results)} 个落点")
         print("重启宿主会话后生效（技能列表按目录签名缓存，会自动重建）。")
         return EXIT_OK
 
