@@ -50,8 +50,8 @@ cw-alm/
 | 独立 agent 会话 | 从仓库或分发目录读取角色文件与规程 | [角色包入口](experts/callwarden-alm/README.md) |
 | OpenAI Codex | `~/.codex/skills/<pkg>/`（技能本体）+ `~/.codex/AGENTS.md` 注入段 | `powershell -File skills/<pkg>/install.ps1` / `python tools/mount.py --apply --host codex` |
 | Codex 原生专家团 | `~/.codex/agents/callwarden-alm-*.toml` + `~/.codex/skills/callwarden-alm/` | `python tools/mount.py --apply --host codex-expert` |
-| Claude Code | `~/.claude/skills/<pkg>/` | `powershell -File skills/<pkg>/install.ps1` |
 | Trae CN | `~/.trae-cn/skills/<pkg>/`（标记文件存在才装） | `python tools/mount.py --apply --host trae` / `powershell -File skills/<pkg>/install.ps1` |
+| Antigravity | `~/.gemini/config/plugins/callwarden-alm/` | `python tools/mount.py --apply --host antigravity` |
 
 WorkBuddy 原生挂载同步市场目录和版本化 `cache/`，并自动把专家登记到
 `my-experts/.codebuddy-plugin/marketplace.json`。新会话从缓存副本加载专家包。
@@ -62,26 +62,62 @@ WorkBuddy 原生挂载同步市场目录和版本化 `cache/`，并自动把专�
 > 注册步骤；`--check --host expert` 也会校验注册条目，未登记时报漂移而非假 OK。
 > 注册采用幂等合并，不会覆盖 `marketplace.json` 中其他专家的条目。
 
-卸载用 `--uninstall`，只支持 `--host expert|trae`，且与 `--apply`/`--check` 互斥
-（`--check` 是只读契约，不能静默删文件）。`skills`/`codex`/`all` 会被拒绝——这些落点
-还没有完整卸载语义，若只清一半却报成功，比直接报错更危险。
+每个 `--host` 目标都支持 `--apply`、`--check` 和 `--uninstall`。安装和卸载
+与检查模式互斥。卸载时指定目标，例如 `python tools/mount.py --uninstall --host codex-expert`。
 
-- `--uninstall --host expert`：删除 market + cache 两个落点，并从注册表移除本包
-  （有他人条目时保留他人、只删本包）；卸载后 `--check` 应报三处全缺。
-- `--uninstall --host trae`：删除 `~/.trae-cn/skills/` 下本仓的 4 个技能目录；
-  不依赖 Trae 标记文件，目录残缺时也能清残留。
+- `--uninstall --host expert` 删除 market 和 cache 两个落点，并移除本包登记。
+  检出 WorkBuddy 占用标记时返回 `2`，保留全部落点和注册表。
+  卸载保留其他专家条目及用户注册表的元数据。卸载后 `--check` 会报告本包缺失。
+- `--uninstall --host codex` 移除本仓在 `AGENTS.md` 里的三个注入段，保留其余内容。
+- `--uninstall --host codex-expert` 移除本仓安装的原生代理、入口技能和托管角色包，
+  保留个人代理、技能和 `AGENTS.md`。
+- `--uninstall --host skills`、`trae` 或 `antigravity` 移除对应宿主的本仓包目录。
+- `--uninstall --host all` 清理以上目标及下表中已安装的本仓文件，包括宿主标记缺失时遗留的文件。
+  先核对 WorkBuddy 占用和 Codex 注入标记，通过后再清理。
 
-两者都幂等，可重复执行；再 `--apply` 可完整恢复。
+卸载可重复执行。重新安装后可用对应的 `--check` 核对文件。
 
 > **宿主会消费 market 端的 `settings.json`**：WorkBuddy 认领 Team 型专家团时读走
 > `settings.json`（主理人绑定）来确定用哪个 agent 带队，这是加载成功的标志。
 > `--check` 只在 cache 副本存在且逐字节等于仓内源时放行这种缺失；若 cache 也丢了
 > 或被改，仍报漂移，不会掩盖真问题。
 
-> `--host` 的取值表示「装哪一类目标」，不是「装到哪个产品」：`skills` 与 `expert`
-> 都写进 `~/.workbuddy/`，只是产物类型不同（技能包 / 专家团）；`codex`、`codex-expert`、
-> `trae` 才是按产品/入口命名的落点。传 `workbuddy`、`codebuddy` 会报 `invalid choice`。
-> 包内 `.codebuddy-plugin/` 只是元数据目录的历史叫法，与安装到哪个宿主无关。
+`skills` 与 `expert` 分别选择 WorkBuddy 的技能包与专家团。`codebuddy` 是下面单列的 CodeBuddy Code CLI 目标。WorkBuddy 专家团沿用其 `.codebuddy-plugin/` 元数据格式。
+
+### 按宿主安装共享角色
+
+下表是 `mount.py` 的宿主落点。原生代理沿用 `callwarden-alm-<role>` 命名，角色正文、派工规程和门禁来自同一份仓库源。只有技能入口的宿主，可以通过 `callwarden-alm` 技能读取角色与交接规程。
+
+| `--host` | 用户目录 | `--project` 子目录 | 安装内容 |
+|---|---|---|---|
+| `qoder-cn` | `~/.qoder-cn`（`QODERCN_CONFIG_DIR`） | `.qoder` | 技能、原生代理 |
+| `qoder` | `~/.qoder`（`QODER_CONFIG_DIR`） | `.qoder` | 技能、原生代理 |
+| `claude` | `~/.claude`（`CLAUDE_CONFIG_DIR`） | `.claude` | 技能、原生代理 |
+| `cursor` | `~/.cursor` | `.cursor` | 技能、原生代理。Cursor Agent CLI 使用项目目录 |
+| `kiro` | `~/.kiro` | `.kiro` | 技能、CLI 的 JSON 原生代理 |
+| `opencode` | `~/.config/opencode`（`OPENCODE_CONFIG_DIR`） | `.opencode` | 技能、原生代理 |
+| `codebuddy` | `~/.codebuddy` | `.codebuddy` | CodeBuddy IDE 项目技能，Code CLI 技能、原生代理 |
+| `grok` | `~/.grok`（`GROK_HOME`） | `.grok` | 技能、原生代理 |
+| `cline` | `~/.cline` | `.cline` | 技能 |
+| `zed` | `~/.agents` | `.agents` | 通用 Agent Skills，其他读取该目录的客户端也能看到 |
+| `kimi-code` | `~/.kimi-code`（`KIMI_CODE_HOME`） | `.kimi-code` | Kimi Code CLI 技能 |
+| `zcode` | `~/.zcode` | `.zcode` | 技能 |
+| `trae-global` | `~/.trae` | `.trae` | TRAE 国际版技能 |
+| `windsurf` | `~/.codeium/windsurf` | `.windsurf` | Windsurf Editor 技能 |
+| `qoderwork` | `~/.qoderwork` | — | QoderWork 中外版共用技能 |
+| `comate` | `~/.comate` | `.comate` | Comate IDE 技能 |
+
+指定宿主时默认使用用户范围。加 `--project` 将同一套内容安装到指定的现有目录，各模式使用同一个路径。
+
+```powershell
+python tools/mount.py --apply --host cursor --project C:\scratch\cw-demo
+python tools/mount.py --check --host cursor --project C:\scratch\cw-demo
+python tools/mount.py --uninstall --host cursor --project C:\scratch\cw-demo
+```
+
+这些目标安装前检查同名自定义文件，卸载只清理可识别的本仓文件。Qoder 中外版的用户目录独立，项目范围共用 `.qoder`。`--host all` 额外处理已识别配置目录或已挂载的上表目标，单宿主命令可直接指定目标。
+
+`--check` 核对磁盘文件和安装清单。验证客户端时，在对应范围的新会话查看技能或代理列表，再尝试指定 `callwarden-alm-team-lead` 跑一个隔离模拟任务。CallWarden 的连接器权限、身份和回执由该客户端运行时验证。
 
 ### Codex 原生调用
 

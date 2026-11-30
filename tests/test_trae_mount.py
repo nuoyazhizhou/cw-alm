@@ -6,6 +6,8 @@
 2. ``--uninstall`` 不能与 ``--check`` 并存——否则「只读检查」会静默删文件。
 """
 
+import pytest
+
 from tools import mount
 
 
@@ -32,14 +34,27 @@ def test_trae_apply_uninstall_cycle(tmp_path, monkeypatch):
     assert mount.main(["--uninstall", "--host", "trae"]) == 0
 
 
-def test_uninstall_rejects_check_and_unsupported_host(tmp_path, monkeypatch):
-    """--check 与卸载互斥；未实现卸载的 host 直接拒绝，且不动文件。"""
+def test_uninstall_rejects_check_and_unknown_host(tmp_path, monkeypatch):
+    """--check 与卸载互斥，未知目标直接拒绝。"""
     _isolate_trae(tmp_path, monkeypatch)
     assert mount.main(["--apply", "--host", "trae"]) == 0
 
     assert mount.main(["--uninstall", "--check", "--host", "trae"]) == 64
-    assert mount.main(["--uninstall", "--host", "all"]) == 64
-    assert mount.main(["--uninstall", "--host", "skills"]) == 64
+    assert mount.main(["--uninstall", "--host", "workbuddy"]) == 64
 
-    # 被拒绝的三次都必须保持落点完好。
+    # 被拒绝的命令都必须保持落点完好。
     assert mount.main(["--check", "--host", "trae"]) == 0
+
+
+@pytest.mark.parametrize("write_mode", ["--apply", "--uninstall"])
+@pytest.mark.parametrize("read_mode", ["--check", "--check-source"])
+def test_read_modes_reject_write_modes_without_changing_files(
+    tmp_path, monkeypatch, write_mode, read_mode
+):
+    _isolate_trae(tmp_path, monkeypatch)
+    assert mount.main(["--apply", "--host", "trae"]) == 0
+    entry = mount.TRAE_SKILLS / mount.TEAM_PACKAGE / "SKILL.md"
+    entry.write_bytes(b"local edits")
+
+    assert mount.main([write_mode, read_mode, "--host", "trae"]) == 64
+    assert entry.read_bytes() == b"local edits"

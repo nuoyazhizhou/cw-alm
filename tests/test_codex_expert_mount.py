@@ -1,3 +1,4 @@
+import shutil
 import tomllib
 
 from tools import mount
@@ -47,3 +48,13 @@ def test_native_install_keeps_conflicting_personal_role(tmp_path, monkeypatch):
     assert mount.main(["--apply", "--host", "codex-expert"]) == 2
     assert personal.read_bytes() == b"name = 'personal-lead'\n"
     assert not (tmp_path / "skills").exists()
+
+
+def test_check_source_detects_missing_team_skill(tmp_path, monkeypatch, capsys):
+    skill_root = tmp_path / "skills"
+    shutil.copytree(mount.SKILLS_ROOT, skill_root)
+    monkeypatch.setattr(mount, "SKILLS_ROOT", skill_root)
+    (skill_root / mount.TEAM_PACKAGE / "SKILL.md").unlink()
+
+    assert mount.main(["--check-source"]) == 2
+    assert "callwarden-alm" in capsys.readouterr().err

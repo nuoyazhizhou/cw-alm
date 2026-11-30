@@ -7,6 +7,8 @@
 
 import json
 
+import pytest
+
 from tools import mount
 
 
@@ -155,3 +157,43 @@ def test_uninstall_keeps_other_experts_and_rejects_apply(tmp_path, monkeypatch):
     assert mount.marketplace_diff()  # 本包未注册 -> 报漂移
 
     assert mount.main(["--uninstall", "--apply", "--host", "expert"]) == 64
+
+
+def test_uninstall_preserves_all_expert_artifacts_when_a_cache_is_in_use(tmp_path, monkeypatch):
+    _isolate(tmp_path, monkeypatch)
+    assert mount.main(["--apply", "--host", "expert"]) == 0
+    marker = mount.WB_CACHE / mount.EXPERT_NAME / "older-version" / ".in_use" / "123"
+    marker.parent.mkdir(parents=True)
+    marker.write_bytes(b"active")
+    registry = mount.MARKET_MANIFEST.read_bytes()
+
+    assert mount.main(["--uninstall", "--host", "expert"]) == 2
+    assert (mount.WB_MARKET / mount.EXPERT_NAME / "settings.json").is_file()
+    assert (mount.WB_CACHE / mount.EXPERT_NAME / mount.expert_version() / "settings.json").is_file()
+    assert marker.read_bytes() == b"active"
+    assert mount.MARKET_MANIFEST.read_bytes() == registry
+
+    marker.unlink()
+    assert mount.main(["--uninstall", "--host", "expert"]) == 0
+
+
+@pytest.mark.parametrize("has_entry", [False, True])
+def test_uninstall_preserves_user_registry_metadata_when_no_plugins_remain(
+    tmp_path, monkeypatch, has_entry
+):
+    _isolate(tmp_path, monkeypatch)
+    user_registry = {
+        "name": mount.WB_MARKETPLACE.name,
+        "description": "My expert registry",
+        "metadata": {"owner": "user"},
+        "plugins": [mount._marketplace_entry()] if has_entry else [],
+    }
+    mount.MARKET_MANIFEST.parent.mkdir(parents=True)
+    mount.MARKET_MANIFEST.write_text(json.dumps(user_registry), encoding="utf-8")
+    original = mount.MARKET_MANIFEST.read_bytes()
+
+    assert mount.main(["--uninstall", "--host", "expert"]) == 0
+    if has_entry:
+        assert json.loads(mount.MARKET_MANIFEST.read_bytes()) == {**user_registry, "plugins": []}
+    else:
+        assert mount.MARKET_MANIFEST.read_bytes() == original

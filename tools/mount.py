@@ -12,8 +12,7 @@
 用法：
     python tools/mount.py --check              # 只报告（CI 用）
     python tools/mount.py --apply              # 全部宿主写入
-    python tools/mount.py --uninstall --host expert  # 卸载专家团（含注册）
-    python tools/mount.py --uninstall --host trae    # 卸载 Trae 技能目录
+    python tools/mount.py --uninstall --host all    # 卸载全部挂载目标
     python tools/mount.py --apply --host expert
     python tools/mount.py --apply --host codex-expert  # Codex 原生代理与调用技能
     python tools/mount.py --apply --host trae  # Trae CN 技能目录
@@ -28,9 +27,11 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 EXIT_OK = 0
@@ -64,10 +65,19 @@ TRAE_HOME = Path.home() / ".trae-cn"
 TRAE_SKILLS = TRAE_HOME / "skills"
 TRAE_MARKERS = ("argv.json", "plugin-config.json", "installed-plugins.json")
 
+AGY_HOME = Path.home() / ".gemini"
+AGY_PLUGINS = AGY_HOME / "config" / "plugins"
+AGY_EXPERT_DIR = AGY_PLUGINS / "callwarden-alm"
+
 
 def trae_installed() -> bool:
     """Trae 是否真实安装：目录存在且有自身写入的配置文件。"""
     return TRAE_HOME.is_dir() and any((TRAE_HOME / m).is_file() for m in TRAE_MARKERS)
+
+
+def antigravity_installed() -> bool:
+    """Antigravity 是否真实安装：~/.gemini/config/plugins 或 ~/.gemini/antigravity 存在。"""
+    return AGY_PLUGINS.is_dir() or (AGY_HOME / "antigravity").is_dir()
 
 PACKAGES = ("requirements-cw", "code-review-cw", "test-cw")
 # 专家团的角色文件不能复制进 skills/（否则「仓库=源」退化成两份说明），
@@ -83,6 +93,38 @@ EXPERT_ROLES = ("team-lead", "planner", "executor", "reviewer", "tester", "adjud
 CODEX_EXPERT_SKILL = REPO_ROOT / "tools" / "codex" / "SKILL.md"
 CODEX_AGENT_MARKER = b"# Managed by cw-alm tools/mount.py\n"
 CODEX_SKILL_MARKER = b"<!-- cw-alm:managed-native-entry -->"
+PORTABLE_MARKER = b"<!-- cw-alm:managed-host -->"
+
+
+@dataclass(frozen=True)
+class HostProfile:
+    user_dir: str
+    project_dir: str | None
+    label: str
+    config_env: str = ""
+    agent_format: str = "markdown"
+
+
+PORTABLE_HOSTS = {
+    "qoder-cn": HostProfile(".qoder-cn", ".qoder", "Qoder CN 技能和原生代理", "QODERCN_CONFIG_DIR"),
+    "qoder": HostProfile(".qoder", ".qoder", "Qoder 国际版技能和原生代理", "QODER_CONFIG_DIR"),
+    "claude": HostProfile(".claude", ".claude", "Claude Code 技能和原生代理", "CLAUDE_CONFIG_DIR"),
+    "cursor": HostProfile(".cursor", ".cursor", "Cursor 技能和原生代理"),
+    "kiro": HostProfile(".kiro", ".kiro", "Kiro 技能和 CLI 原生代理", agent_format="kiro"),
+    "opencode": HostProfile(".config/opencode", ".opencode", "OpenCode 技能和原生代理",
+                             "OPENCODE_CONFIG_DIR", "opencode"),
+    "codebuddy": HostProfile(".codebuddy", ".codebuddy", "CodeBuddy IDE 项目技能、Code CLI 技能和原生代理"),
+    "cline": HostProfile(".cline", ".cline", "Cline 技能", agent_format=""),
+    "grok": HostProfile(".grok", ".grok", "Grok Build 技能和原生代理", "GROK_HOME"),
+    "zed": HostProfile(".agents", ".agents", "Zed 通用 Agent Skills", agent_format=""),
+    "kimi-code": HostProfile(".kimi-code", ".kimi-code", "Kimi Code CLI 技能", "KIMI_CODE_HOME", agent_format=""),
+    "zcode": HostProfile(".zcode", ".zcode", "ZCode 技能", agent_format=""),
+    "trae-global": HostProfile(".trae", ".trae", "TRAE 国际版技能", agent_format=""),
+    "windsurf": HostProfile(".codeium/windsurf", ".windsurf", "Windsurf Editor 技能", agent_format=""),
+    "qoderwork": HostProfile(".qoderwork", None, "QoderWork 中外版共用技能", agent_format=""),
+    "comate": HostProfile(".comate", ".comate", "Comate IDE 技能", agent_format=""),
+}
+HOSTS = ("all", "skills", "expert", "codex", "codex-expert", "trae", "antigravity", *PORTABLE_HOSTS)
 
 # 应用运行时标记，不是包内容；参与比对会制造假漂移。
 # .in_use/<pid> 占用标记；.orphaned_at 是宿主未认领包时写的时间戳。
@@ -93,6 +135,16 @@ SKIP_SUFFIXES = frozenset({".pyc", ".pyo"})
 
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _replace_bytes(path: Path, content: bytes) -> None:
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        staged = Path(stream.name)
+        stream.write(content)
+    try:
+        staged.replace(path)
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def _ignored(path: Path) -> bool:
@@ -178,21 +230,24 @@ def _marketplace_entry() -> dict[str, str]:
     }
 
 
-def _read_marketplace() -> dict:
-    """读现有注册表；不存在或格式损坏时返回空骨架。"""
-    skeleton = {
+def _marketplace_skeleton() -> dict:
+    return {
         "name": WB_MARKETPLACE.name,
         "description": f"{WB_MARKETPLACE.name} marketplace (auto-generated)",
         "plugins": [],
     }
+
+
+def _read_marketplace() -> dict:
+    """读现有注册表；不存在或格式损坏时返回空骨架。"""
     if not MARKET_MANIFEST.is_file():
-        return skeleton
+        return _marketplace_skeleton()
     try:
         data = json.loads(MARKET_MANIFEST.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
-        return skeleton
+        return _marketplace_skeleton()
     if not isinstance(data, dict):
-        return skeleton
+        return _marketplace_skeleton()
     if not isinstance(data.get("plugins"), list):
         data["plugins"] = []
     return data
@@ -250,11 +305,7 @@ def marketplace_apply() -> int:
 
 
 def marketplace_uninstall() -> int:
-    """从注册表移除本包；幂等。返回剩余条目数。
-
-    没有他人条目时一并删掉注册表文件，让落点回到「从未安装」的干净状态——
-    这样 --uninstall 后再 --check 应报三处全缺，便于验证重装。
-    """
+    """移除本包登记，保留其他条目和用户注册表元数据。"""
     if not MARKET_MANIFEST.is_file():
         return 0
     data = _read_marketplace()
@@ -262,10 +313,12 @@ def marketplace_uninstall() -> int:
         p for p in data["plugins"]
         if not (isinstance(p, dict) and p.get("name") == EXPERT_NAME)
     ]
-    if not kept:
+    if len(kept) == len(data["plugins"]):
+        return len(kept)
+    data["plugins"] = kept
+    if data == _marketplace_skeleton():
         MARKET_MANIFEST.unlink()
         return 0
-    data["plugins"] = kept
     payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
     with tempfile.NamedTemporaryFile(
         dir=MARKET_MANIFEST.parent, delete=False, mode="w", encoding="utf-8"
@@ -297,16 +350,7 @@ def codex_expert_plan(codex_home: Path) -> dict[Path, bytes]:
         rel = f"agents/{name}.md"
         if rel not in shared:
             raise ValueError(f"专家团缺少 {rel}")
-        frontmatter = shared[rel].read_text(encoding="utf-8-sig").split("---\n", 2)
-        if len(frontmatter) != 3 or frontmatter[0]:
-            raise ValueError(f"无效的专家角色 frontmatter：{rel}")
-        fields = {}
-        for line in frontmatter[1].splitlines():
-            key, _, value = line.partition(":")
-            if key in ("name", "description"):
-                fields[key] = value.strip()
-        if fields.get("name") != name or not fields.get("description"):
-            raise ValueError(f"专家角色 name/description 缺失或与注册 ID 不符：{rel}")
+        description = _role_description(name, shared[rel])
         instructions = (
             f"你是原生子代理 {name}。开工须读取同一角色包中的下列原件并按其职责执行。\n"
             f"角色文件：{(bundle / rel).as_posix()}\n"
@@ -315,7 +359,7 @@ def codex_expert_plan(codex_home: Path) -> dict[Path, bytes]:
             "Codex 子代理身份不等同于 CallWarden 注册身份。"
             "模拟和只读任务只做获准的工作，治理动作以独立授权和权威回执为准。"
         )
-        values = {"name": name, "description": fields["description"], "developer_instructions": instructions}
+        values = {"name": name, "description": description, "developer_instructions": instructions}
         toml = "\n".join(f"{key} = {json.dumps(value, ensure_ascii=False)}" for key, value in values.items())
         plan[codex_home / "agents" / f"{name}.toml"] = CODEX_AGENT_MARKER + (toml + "\n").encode("utf-8")
     entry = CODEX_EXPERT_SKILL.read_bytes()
@@ -323,6 +367,17 @@ def codex_expert_plan(codex_home: Path) -> dict[Path, bytes]:
         raise ValueError(f"原生入口缺少安装标记：{CODEX_EXPERT_SKILL}")
     plan[skill / "SKILL.md"] = entry
     return plan
+
+
+def _role_description(name: str, source: Path) -> str:
+    frontmatter = source.read_text(encoding="utf-8-sig").split("---\n", 2)
+    if len(frontmatter) != 3 or frontmatter[0]:
+        raise ValueError(f"无效的专家角色 frontmatter：{source}")
+    fields = dict(line.split(":", 1) for line in frontmatter[1].splitlines()
+                  if line.startswith(("name:", "description:")))
+    if fields.get("name", "").strip() != name or not fields.get("description", "").strip():
+        raise ValueError(f"专家角色 name/description 缺失或与注册 ID 不符：{source}")
+    return fields["description"].strip()
 
 
 def sync_codex_expert(codex_home: Path, write: bool) -> tuple[int, list[str]]:
@@ -337,7 +392,7 @@ def sync_codex_expert(codex_home: Path, write: bool) -> tuple[int, list[str]]:
         if old == expected:
             continue
         if write and old is not None and dest.parent == codex_home / "agents":
-            if not old.startswith(CODEX_AGENT_MARKER):
+            if not _managed_codex_agent(old):
                 raise ValueError(f"保留已有自定义代理：{dest}")
         pending[dest] = expected
         reason = "缺失" if old is None else "内容不同"
@@ -345,14 +400,138 @@ def sync_codex_expert(codex_home: Path, write: bool) -> tuple[int, list[str]]:
     if write:
         for dest, data in pending.items():
             dest.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as stream:
-                staged = Path(stream.name)
-                stream.write(data)
-            try:
-                staged.replace(dest)
-            finally:
-                staged.unlink(missing_ok=True)
+            _replace_bytes(dest, data)
     return len(plan), problems
+
+
+def _managed_codex_agent(content: bytes) -> bool:
+    return content.split(b"\n", 1)[0].rstrip(b"\r") == CODEX_AGENT_MARKER.rstrip(b"\n")
+
+
+def _codex_expert_removal(codex_home: Path) -> tuple[list[Path], Path | None]:
+    """返回带安装标记的文件及其托管角色包。"""
+    agents = []
+    for role in EXPERT_ROLES:
+        path = codex_home / "agents" / f"{EXPERT_NAME}-{role}.toml"
+        if path.is_file() and _managed_codex_agent(path.read_bytes()):
+            agents.append(path)
+    skill = codex_home / "skills" / EXPERT_NAME
+    entry = skill / "SKILL.md"
+    bundle = skill / "references" / "role-pack"
+    if entry.is_file() and CODEX_SKILL_MARKER in entry.read_bytes():
+        return [entry, *agents], bundle
+    if not entry.exists() and agents:
+        # 入口文件缺失时，仍由原生代理的安装标记识别残留的托管角色包。
+        return agents, bundle
+    return agents, None
+
+
+def _portable_roots(host: str, project: Path | None, removing: bool = False) -> dict[str, Path]:
+    roots = {}
+    for name, profile in PORTABLE_HOSTS.items():
+        if host not in ("all", name):
+            continue
+        override = os.environ.get(profile.config_env) if profile.config_env else None
+        user_root = Path(override).expanduser() if override else Path.home() / profile.user_dir
+        root = project / profile.project_dir if project is not None and profile.project_dir else user_root
+        markers = ("argv.json", "settings.json", "config.json", "config.toml", "opencode.json")
+        managed_entry = root / "skills" / TEAM_PACKAGE / "SKILL.md"
+        if host == name or removing or any((root / marker).is_file() for marker in markers) or (
+            managed_entry.is_file() and PORTABLE_MARKER in managed_entry.read_bytes()
+        ):
+            resolved = root.resolve()
+            if project is not None and not resolved.is_relative_to(project):
+                raise ValueError(f"宿主目录在指定项目之外：{root}")
+            roots[name] = resolved
+    if len(set(roots.values())) != len(roots):
+        raise ValueError("多个宿主使用同一个配置目录，请分别指定宿主")
+    return roots
+
+
+def _portable_agent_paths(profile: HostProfile, root: Path) -> dict[str, Path]:
+    if not profile.agent_format:
+        return {}
+    suffix = ".json" if profile.agent_format == "kiro" else ".md"
+    names = (f"{EXPERT_NAME}-{role}" for role in EXPERT_ROLES)
+    return {name: root / "agents" / f"{name}{suffix}" for name in names}
+
+
+def _portable_plan(profile: HostProfile, root: Path, project: Path | None) -> dict[Path, bytes]:
+    plan = {}
+    for package in SKILL_PACKAGES:
+        for rel, src in _skill_plan(package).items():
+            body = src.read_bytes()
+            if rel == "SKILL.md":
+                body += b"\n" + PORTABLE_MARKER + b"\n"
+            plan[root / "skills" / package / rel] = body
+    visible_root = root.relative_to(project) if project is not None else root
+    references = visible_root / "skills" / TEAM_PACKAGE / "references"
+    if root / "skills" / TEAM_PACKAGE / "references" / "dispatch-protocol.md" not in plan:
+        raise ValueError("专家团缺少 dispatch-protocol.md")
+    for name, dest in _portable_agent_paths(profile, root).items():
+        role = f"{name}.md"
+        if root / "skills" / TEAM_PACKAGE / "references" / role not in plan:
+            raise ValueError(f"专家团缺少 {role}")
+        description = _role_description(name, EXPERT_ROOT / "agents" / role)
+        instructions = (
+            f"{PORTABLE_MARKER.decode()}\n"
+            f"开工读取角色原件 `{(references / role).as_posix()}` 和共享规程 "
+            f"`{(references / 'dispatch-protocol.md').as_posix()}`，按其中的职责和获准范围执行。\n"
+        )
+        if profile.agent_format == "kiro":
+            resources = [f"file://{(references / item).as_posix()}" for item in (role, "dispatch-protocol.md")]
+            resources.extend(f"skill://{(visible_root / 'skills' / pkg / 'SKILL.md').as_posix()}"
+                             for pkg in SKILL_PACKAGES)
+            profile_data = {"name": name, "description": description, "prompt": instructions, "resources": resources}
+            body = json.dumps(profile_data, ensure_ascii=False, indent=2) + "\n"
+        else:
+            role_field = "mode: subagent" if profile.agent_format == "opencode" else f"name: {name}"
+            body = f"---\n{role_field}\ndescription: {json.dumps(description, ensure_ascii=False)}\n---\n\n{instructions}"
+        plan[dest] = body.encode("utf-8")
+    return plan
+
+
+def _portable_sync_plan(
+    profile: HostProfile, root: Path, project: Path | None, writing: bool
+) -> tuple[int, list[str], dict[Path, bytes]]:
+    plan = _portable_plan(profile, root, project)
+    pending = {}
+    problems = []
+    for dest, expected in plan.items():
+        if writing and not dest.resolve().is_relative_to(root):
+            raise ValueError(f"安装目标在宿主目录之外：{dest}")
+        if writing and dest.exists() and not dest.is_file():
+            raise ValueError(f"安装目标应为文件：{dest}")
+        old = dest.read_bytes() if dest.is_file() else None
+        if old == expected:
+            continue
+        if writing and dest.exists():
+            entry = (root / "skills" / dest.relative_to(root).parts[1] / "SKILL.md"
+                     if dest.is_relative_to(root / "skills") else dest)
+            legacy_skill = dest == entry and old == expected.removesuffix(b"\n" + PORTABLE_MARKER + b"\n")
+            if not legacy_skill and (not entry.is_file() or PORTABLE_MARKER not in entry.read_bytes()):
+                raise ValueError(f"保留已有自定义文件：{dest}")
+        problems.append(f"{'缺失' if old is None else '内容不同'} {dest.relative_to(root).as_posix()}")
+        pending[dest] = expected
+    return len(plan), problems, pending
+
+
+def _portable_removal(profile: HostProfile, root: Path) -> list[Path]:
+    files = [
+        path for path in _portable_agent_paths(profile, root).values()
+        if path.is_file() and PORTABLE_MARKER in path.read_bytes()
+    ]
+    for pkg in SKILL_PACKAGES:
+        package = root / "skills" / pkg
+        entry = package / "SKILL.md"
+        if entry.is_file() and PORTABLE_MARKER in entry.read_bytes():
+            files.extend(package / rel for rel in _skill_plan(pkg)
+                         if rel != "SKILL.md" and (package / rel).is_file())
+            files.append(entry)
+    for path in files:
+        if not path.resolve().is_relative_to(root):
+            raise ValueError(f"卸载目标在宿主目录之外：{path}")
+    return files
 
 
 def _host_consumed_settings(
@@ -483,6 +662,56 @@ def agents_apply(dest: Path = CODEX_AGENTS) -> int:
     return len(PACKAGES)
 
 
+def _agents_removal(dest: Path) -> tuple[bytes, int]:
+    """按成对标记移除注入段，原样保留其余字节。"""
+    if not dest.is_file():
+        return b"", 0
+    content = dest.read_bytes()
+    bom = b"\xef\xbb\xbf" if content.startswith(b"\xef\xbb\xbf") else b""
+    body = content[len(bom):]
+    names = b"|".join(pkg.encode("ascii") for pkg in PACKAGES)
+    tags = re.compile(
+        rb"^[ \t]*<!-- (" + names + rb"):(begin|end) -->[ \t]*(?:\r?\n|$)",
+        re.MULTILINE,
+    )
+    kept = [bom]
+    start = None
+    cursor = 0
+    removed = 0
+    for tag in tags.finditer(body):
+        if start is None and tag[2] == b"begin":
+            start = tag
+        elif start is not None and tag[2] == b"end" and tag[1] == start[1]:
+            kept.append(body[cursor:start.start()])
+            cursor = tag.end()
+            removed += 1
+            start = None
+        else:
+            raise ValueError(f"AGENTS.md 注入段标记不成对：{dest}")
+    if start is not None:
+        raise ValueError(f"AGENTS.md 注入段未闭合：{dest}")
+    kept.append(body[cursor:])
+    return b"".join(kept), removed
+
+
+def _antigravity_plan() -> dict[str, Path]:
+    """Antigravity 插件投影计划：plugin.json + agents/ + rules/ + skills/。"""
+    plan: dict[str, Path] = {}
+    plugin_src = REPO_ROOT / "tools" / "antigravity" / "plugin.json"
+    if plugin_src.is_file():
+        plan["plugin.json"] = plugin_src
+    agents_dir = EXPERT_ROOT / "agents"
+    if agents_dir.is_dir():
+        for p in sorted(agents_dir.glob("*.md")):
+            plan[f"agents/{p.name}"] = p
+    if GATES.is_file():
+        plan["rules/AGENTS.md"] = GATES
+    for pkg in SKILL_PACKAGES:
+        for rel, src in _skill_plan(pkg).items():
+            plan[f"skills/{pkg}/{rel}"] = src
+    return plan
+
+
 def targets(host: str) -> list[tuple[str, Path, dict[str, Path]]]:
     """组装 (标签, 落点, 计划) 三元组。host 取 all/skills/expert/codex/codex-expert/trae。"""
     out: list[tuple[str, Path, dict[str, Path]]] = []
@@ -492,6 +721,8 @@ def targets(host: str) -> list[tuple[str, Path, dict[str, Path]]]:
     if host == "trae" or (host == "all" and trae_installed()):
         for pkg in SKILL_PACKAGES:
             out.append((f"trae-skills/{pkg}", TRAE_SKILLS / pkg, _skill_plan(pkg)))
+    if host == "antigravity" or (host == "all" and antigravity_installed()):
+        out.append((f"antigravity/{EXPERT_NAME}", AGY_EXPERT_DIR, _antigravity_plan()))
     if host in ("all", "expert"):
         version = expert_version()
         plan = _expert_plan()
@@ -502,23 +733,103 @@ def targets(host: str) -> list[tuple[str, Path, dict[str, Path]]]:
     return out
 
 
+def uninstall(host: str, json_output: bool, project: Path | None = None) -> int:
+    """清理选定目标。先校验占用、标记和路径，再写入。"""
+    selected = set(HOSTS[1:]) if host == "all" else {host}
+    expert_dirs = (WB_MARKET / EXPERT_NAME, WB_CACHE / EXPERT_NAME) if "expert" in selected else ()
+    directories = list(expert_dirs)
+    if "skills" in selected:
+        directories.extend(WB_SKILLS / pkg for pkg in SKILL_PACKAGES)
+    if "trae" in selected:
+        directories.extend(TRAE_SKILLS / pkg for pkg in SKILL_PACKAGES)
+    if "antigravity" in selected:
+        directories.append(AGY_EXPERT_DIR)
+
+    removed = []
+    sections = 0
+    remaining = None
+    try:
+        portable_files = []
+        portable_parents = set()
+        for name, root in _portable_roots(host, project, removing=True).items():
+            managed_files = _portable_removal(PORTABLE_HOSTS[name], root)
+            portable_files.extend(managed_files)
+            portable_parents.update(parent for file in managed_files for parent in file.parents
+                                    if root in parent.parents)
+        for dest in expert_dirs:
+            for marker in dest.rglob(".in_use"):
+                if marker.is_file() or (marker.is_dir() and any(marker.iterdir())):
+                    raise ValueError(f"专家包仍被 WorkBuddy 占用：{marker}")
+        if "codex" in selected:
+            retained, sections = _agents_removal(CODEX_AGENTS)
+        native_files, bundle = _codex_expert_removal(CODEX_HOME) if "codex-expert" in selected else ([], None)
+        if bundle is not None:
+            directories.append(bundle)
+        for dest in directories:
+            if dest.exists() and dest.resolve() != dest.parent.resolve() / dest.name:
+                raise ValueError(f"卸载目标指向另一目录：{dest}")
+
+        if sections:
+            _replace_bytes(CODEX_AGENTS.resolve(), retained)
+        for dest in directories:
+            if dest.is_dir():
+                shutil.rmtree(dest)
+                removed.append(str(dest))
+        for path in (*native_files, *portable_files):
+            path.unlink()
+            removed.append(str(path))
+        for parent in sorted(portable_parents, key=lambda path: (-len(path.parts), path)):
+            if parent.is_dir() and parent.resolve() == parent and not any(parent.iterdir()):
+                parent.rmdir()
+        if bundle is not None:
+            for parent in (bundle.parent, bundle.parent.parent):
+                if parent.is_dir() and not parent.is_symlink() and not any(parent.iterdir()):
+                    parent.rmdir()
+        if expert_dirs:
+            remaining = marketplace_uninstall()
+    except (OSError, ValueError) as exc:
+        print(f"失败：{exc}", file=sys.stderr)
+        return EXIT_VIOLATION
+
+    if json_output:
+        payload = {"ok": True, "host": host, "removed": removed, "removed_sections": sections}
+        if remaining is not None:
+            payload["registry_plugins"] = remaining
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(f"UNINSTALL {host}：清理 {len(removed)} 个落点，移除 {sections} 段 AGENTS.md 注入")
+        if remaining is not None:
+            print(f"  注册表剩余 {remaining} 个条目")
+        for path in removed:
+            print(f"  removed {path}")
+    return EXIT_OK
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="挂载跨宿主技能包与专家团，并检查漂移")
+    parser = argparse.ArgumentParser(
+        description="挂载跨宿主技能包与专家团，并检查漂移",
+        formatter_class=argparse.RawTextHelpFormatter,
+    )
     parser.add_argument("--check", action="store_true", help="只比对不落盘（默认行为）")
     parser.add_argument("--apply", action="store_true", help="写入落点")
     parser.add_argument(
-        "--uninstall", action="store_true", help="卸载落点（仅 expert/trae；与 --apply/--check 互斥）"
+        "--uninstall", action="store_true", help="卸载选中的目标（与安装及检查模式互斥）"
     )
     parser.add_argument(
         "--host",
         default="all",
-        choices=("all", "skills", "expert", "codex", "codex-expert", "trae"),
+        choices=HOSTS,
+        metavar="TARGET",
         help=(
-            "只处理某类目标（指装什么，非装到哪个产品）："
-            "skills=WorkBuddy 技能(~/.workbuddy/skills)，"
-            "expert=WorkBuddy 专家团(~/.workbuddy/plugins)，"
-            "codex=AGENTS.md 注入段，codex-expert=Codex 原生代理与调用技能，"
-            "trae=Trae CN 技能目录，all=以上全部"
+            "选择挂载目标\n"
+            "  all           全部目标（默认）\n"
+            "  skills        WorkBuddy 技能（~/.workbuddy/skills）\n"
+            "  expert        WorkBuddy 专家团（~/.workbuddy/plugins）\n"
+            "  codex         Codex 的 AGENTS.md 注入段\n"
+            "  codex-expert  Codex 原生代理与调用技能\n"
+            "  trae          Trae CN 技能目录\n"
+            "  antigravity   Antigravity 插件（~/.gemini/config/plugins）\n"
+            + "\n".join(f"  {name:<13} {profile.label}" for name, profile in PORTABLE_HOSTS.items())
         ),
     )
     parser.add_argument(
@@ -527,51 +838,26 @@ def main(argv: list[str] | None = None) -> int:
         help="只校验仓内源可合成（不依赖宿主落点，CI 用）",
     )
     parser.add_argument("--json", action="store_true", help="输出 JSON（CI 解析用）")
+    parser.add_argument("--project", type=Path, help="为指定的项目安装或清理可移植宿主包")
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:  # --help → 0；用法错 → argparse 抛 2，统一转 64
         return EXIT_OK if not exc.code else EXIT_USAGE
 
+    if (args.apply or args.uninstall) and (args.check or args.check_source):
+        print("失败：--check/--check-source 与 --apply/--uninstall 互斥", file=sys.stderr)
+        return EXIT_USAGE
+    if args.apply and args.uninstall:
+        print("失败：--apply 与 --uninstall 互斥", file=sys.stderr)
+        return EXIT_USAGE
+
+    project = args.project.resolve() if args.project is not None else None
+    if project is not None and (args.host not in PORTABLE_HOSTS or not PORTABLE_HOSTS[args.host].project_dir
+                                or not project.is_dir()):
+        print("失败：--project 需要已存在的项目目录及单个支持项目范围的宿主", file=sys.stderr)
+        return EXIT_USAGE
     if args.uninstall:
-        # 卸载不需要仓内源（注册表按名字移除，不读 plugin.json），故放在前置检查前。
-        if args.apply or args.check:
-            # --check 是只读契约：与卸载并存会静默删文件，必须拒绝。
-            print("失败：--uninstall 与 --apply/--check 互斥", file=sys.stderr)
-            return EXIT_USAGE
-        if args.host not in ("expert", "trae"):
-            # 只放行已实现完整卸载语义的落点；all 若只清一半却报成功，比报错更危险。
-            print(
-                f"失败：--uninstall 仅支持 --host expert|trae（收到 {args.host}）；"
-                "skills/codex/all 暂无自动卸载，请手动清理。",
-                file=sys.stderr,
-            )
-            return EXIT_USAGE
-        removed: list[str] = []
-        remaining: int | None = None
-        if args.host == "expert":
-            for dest in (WB_MARKET / EXPERT_NAME, WB_CACHE / EXPERT_NAME):
-                if dest.is_dir():
-                    shutil.rmtree(dest)
-                    removed.append(str(dest))
-            remaining = marketplace_uninstall()
-            summary = f"删除 {len(removed)} 个落点目录，注册表剩余 {remaining} 个条目"
-        else:
-            # 卸载不依赖 trae_installed()：目录残缺时也要能清残留。
-            for pkg in SKILL_PACKAGES:
-                dest = TRAE_SKILLS / pkg
-                if dest.is_dir():
-                    shutil.rmtree(dest)
-                    removed.append(str(dest))
-            summary = f"删除 {len(removed)} 个技能目录"
-        print(f"UNINSTALL {args.host}：{summary}")
-        for path in removed:
-            print(f"  removed {path}")
-        if args.json:
-            payload = {"ok": True, "host": args.host, "removed": removed}
-            if remaining is not None:
-                payload["registry_plugins"] = remaining
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
-        return EXIT_OK
+        return uninstall(args.host, args.json, project)
 
     if not GATES.is_file():
         print(f"失败：找不到门禁唯一源 {GATES}", file=sys.stderr)
@@ -592,8 +878,12 @@ def main(argv: list[str] | None = None) -> int:
         # 完整包」，覆盖门禁文件、技能包与专家团声明的完整性，不产生假红。
         try:
             plans = {pkg: _skill_plan(pkg) for pkg in SKILL_PACKAGES}
-            plans[EXPERT_NAME] = _expert_plan()
+            plans[f"experts/{EXPERT_NAME}"] = _expert_plan()
             codex_files = len(codex_expert_plan(CODEX_HOME))
+            portable_counts = {
+                name: len(_portable_plan(profile, REPO_ROOT / (profile.project_dir or profile.user_dir), REPO_ROOT))
+                for name, profile in PORTABLE_HOSTS.items()
+            }
         except (OSError, ValueError) as exc:
             print(f"失败：{exc}", file=sys.stderr)
             return EXIT_VIOLATION
@@ -604,13 +894,23 @@ def main(argv: list[str] | None = None) -> int:
                 return EXIT_VIOLATION
             print(f"SOURCE OK {name:<24} files={len(plan)}")
         print(f"SOURCE OK {'codex-expert':<24} files={codex_files}")
+        for name, count in portable_counts.items():
+            print(f"SOURCE OK {name:<24} files={count}")
         return EXIT_OK
 
     results = []
     drifted = 0
+    try:
+        portable = {
+            name: (root, *_portable_sync_plan(PORTABLE_HOSTS[name], root, project, args.apply))
+            for name, root in _portable_roots(args.host, project).items()
+        }
+    except (OSError, ValueError) as exc:
+        print(f"失败：{exc}", file=sys.stderr)
+        return EXIT_VIOLATION
     if args.host in ("all", "codex"):
         try:
-            problems = agents_diff()
+            problems = agents_diff(CODEX_AGENTS)
         except (OSError, ValueError) as exc:
             print(f"失败：{exc}", file=sys.stderr)
             return EXIT_VIOLATION
@@ -625,7 +925,7 @@ def main(argv: list[str] | None = None) -> int:
             }
         )
         if args.apply:
-            written = agents_apply()
+            written = agents_apply(CODEX_AGENTS)
             print(f"APPLY {'codex/AGENTS.md':<46} sections={written}")
 
     if args.host in ("all", "codex-expert"):
@@ -639,6 +939,20 @@ def main(argv: list[str] | None = None) -> int:
                         "files": count, "ok": not problems, "problems": problems})
         if args.apply:
             print(f"APPLY {'codex-expert':<46} files={count}")
+
+    for name, (root, count, problems, pending) in portable.items():
+        drifted += bool(problems)
+        results.append({"target": name, "path": str(root), "files": count,
+                        "ok": not problems, "problems": problems})
+        if args.apply:
+            try:
+                for dest, data in pending.items():
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    _replace_bytes(dest, data)
+            except OSError as exc:
+                print(f"失败：{exc}", file=sys.stderr)
+                return EXIT_VIOLATION
+            print(f"APPLY {name:<46} files={count}")
 
     for label, dest, plan in targets(args.host):
         problems = _host_consumed_settings(label, diff(plan, dest), plan)

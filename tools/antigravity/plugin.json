@@ -1,0 +1,14 @@
+{
+  "name": "callwarden-alm",
+  "displayName": "Call Warden ALM 治理交付团 (callwarden-alm)",
+  "version": "1.0.0",
+  "description": "面向 Call Warden 的治理型 ALM 交付专家团：涵盖需求拆解、调用图驱动评审、验收取证与任务治理闭环。",
+  "author": {
+    "name": "wanpi"
+  },
+  "suggestedPrompts": [
+    "启动 Call Warden ALM 专家团，拆解当前需求并制定交付计划",
+    "对当前代码变更执行调用图驱动的代码评审（code-review-cw）",
+    "运行测试与验收取证（test-cw），生成可追溯的交付证据"
+  ]
+}
