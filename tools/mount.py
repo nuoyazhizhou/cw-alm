@@ -13,6 +13,7 @@
     python tools/mount.py --check              # 只报告（CI 用）
     python tools/mount.py --apply              # 全部宿主写入
     python tools/mount.py --uninstall --host expert  # 卸载专家团（含注册）
+    python tools/mount.py --uninstall --host trae    # 卸载 Trae 技能目录
     python tools/mount.py --apply --host expert
     python tools/mount.py --apply --host codex-expert  # Codex 原生代理与调用技能
     python tools/mount.py --apply --host trae  # Trae CN 技能目录
@@ -505,7 +506,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="挂载跨宿主技能包与专家团，并检查漂移")
     parser.add_argument("--check", action="store_true", help="只比对不落盘（默认行为）")
     parser.add_argument("--apply", action="store_true", help="写入落点")
-    parser.add_argument("--uninstall", action="store_true", help="卸载落点（含注册；与 --apply 互斥）")
+    parser.add_argument(
+        "--uninstall", action="store_true", help="卸载落点（仅 expert/trae；与 --apply/--check 互斥）"
+    )
     parser.add_argument(
         "--host",
         default="all",
@@ -531,26 +534,43 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.uninstall:
         # 卸载不需要仓内源（注册表按名字移除，不读 plugin.json），故放在前置检查前。
-        if args.apply:
-            print("失败：--uninstall 与 --apply 互斥", file=sys.stderr)
+        if args.apply or args.check:
+            # --check 是只读契约：与卸载并存会静默删文件，必须拒绝。
+            print("失败：--uninstall 与 --apply/--check 互斥", file=sys.stderr)
             return EXIT_USAGE
-        if args.host not in ("all", "expert"):
-            print(f"失败：--uninstall 仅支持 --host expert（收到 {args.host}）", file=sys.stderr)
+        if args.host not in ("expert", "trae"):
+            # 只放行已实现完整卸载语义的落点；all 若只清一半却报成功，比报错更危险。
+            print(
+                f"失败：--uninstall 仅支持 --host expert|trae（收到 {args.host}）；"
+                "skills/codex/all 暂无自动卸载，请手动清理。",
+                file=sys.stderr,
+            )
             return EXIT_USAGE
         removed: list[str] = []
-        for dest in (WB_MARKET / EXPERT_NAME, WB_CACHE / EXPERT_NAME):
-            if dest.is_dir():
-                shutil.rmtree(dest)
-                removed.append(str(dest))
-        remaining = marketplace_uninstall()
-        print(f"UNINSTALL {EXPERT_NAME}：删除 {len(removed)} 个落点目录，注册表剩余 {remaining} 个条目")
+        remaining: int | None = None
+        if args.host == "expert":
+            for dest in (WB_MARKET / EXPERT_NAME, WB_CACHE / EXPERT_NAME):
+                if dest.is_dir():
+                    shutil.rmtree(dest)
+                    removed.append(str(dest))
+            remaining = marketplace_uninstall()
+            summary = f"删除 {len(removed)} 个落点目录，注册表剩余 {remaining} 个条目"
+        else:
+            # 卸载不依赖 trae_installed()：目录残缺时也要能清残留。
+            for pkg in SKILL_PACKAGES:
+                dest = TRAE_SKILLS / pkg
+                if dest.is_dir():
+                    shutil.rmtree(dest)
+                    removed.append(str(dest))
+            summary = f"删除 {len(removed)} 个技能目录"
+        print(f"UNINSTALL {args.host}：{summary}")
         for path in removed:
             print(f"  removed {path}")
         if args.json:
-            print(json.dumps(
-                {"ok": True, "uninstalled": EXPERT_NAME, "removed": removed, "registry_plugins": remaining},
-                ensure_ascii=False, indent=2,
-            ))
+            payload = {"ok": True, "host": args.host, "removed": removed}
+            if remaining is not None:
+                payload["registry_plugins"] = remaining
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
         return EXIT_OK
 
     if not GATES.is_file():
