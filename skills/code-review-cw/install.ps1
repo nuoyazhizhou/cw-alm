@@ -14,10 +14,20 @@ $Targets = @(
     @{ Home = Join-Path $env:USERPROFILE '.trae-cn'; Skills = 'skills'; Agents = $false }
 )
 
+function Test-TraeInstalled {
+    # 只认目录存在会误判空壳（如 ~/.codex 只有一个隐藏标记文件）。
+    # Trae 自身写入的配置文件任一存在，才算真实初始化过。
+    $markers = 'argv.json', 'plugin-config.json', 'installed-plugins.json'
+    foreach ($m in $markers) {
+        if (Test-Path (Join-Path $env:USERPROFILE '.trae-cn' $m)) { return $true }
+    }
+    return $false
+}
+
 $installed = @()
 foreach ($t in $Targets) {
-    # Trae 等宿主目录不存在则跳过；codex / claude 为主分发目标，目录不存在则创建。
-    if ($t.Home -like '*\.trae-cn' -and -not (Test-Path $t.Home)) { continue }
+    # Trae 未真实安装则跳过；codex / claude 为主分发目标，目录不存在则创建。
+    if ($t.Home -like '*\.trae-cn' -and -not (Test-TraeInstalled)) { continue }
     $skillsDir = Join-Path $t.Home $t.Skills
     $destDir = Join-Path $skillsDir $SkillName
     New-Item -ItemType Directory -Force -Path $destDir | Out-Null

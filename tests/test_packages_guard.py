@@ -72,7 +72,7 @@ def test_real_packages_pass():
     """AC-01：真实三包全合规——误报会在这里立刻红。"""
     packages = csp.load_packages(_REPO_ROOT / "skills")
     names = [p.path.name for p in packages]
-    assert names == ["code-review-cw", "requirements-cw", "test-cw"]
+    assert names == ["callwarden-alm", "code-review-cw", "requirements-cw", "test-cw"]
     for pkg in packages:
         assert csp.check_package(pkg, _REPO_ROOT) == [], pkg.path.name
     assert csp.main(["--root", str(_REPO_ROOT / "skills")]) == csp.EXIT_OK

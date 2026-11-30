@@ -21,11 +21,25 @@ EXIT_OK = 0
 EXIT_VIOLATION = 2
 EXIT_USAGE = 64
 
-# 安装期由各包 install.ps1 从 kernel/ 注入的文件，仓库内本就不存在，
+# 安装期由各包 install.ps1 注入的文件，仓库内本就不存在，
 # 因此不参与「引用必须存在」检查。必须是**显式集合**而非通配：新增注入文件时
 # 须同时改本常量与 tests/test_packages_guard.py 的反向断言
 # （::test_other_missing_reference_not_exempt），否则豁免会退化成后门。
-INJECTED_AT_INSTALL = frozenset({"cw-gates.md"})
+#
+# callwarden-alm（团队技能包）的角色文件与派工规程单一源在 ``experts/callwarden-alm/``，
+# 安装期才投影进 ``references/``；在这里逐个列名，仍然保持「显式而非通配」。
+INJECTED_AT_INSTALL = frozenset(
+    {
+        "cw-gates.md",
+        "callwarden-alm-team-lead.md",
+        "callwarden-alm-planner.md",
+        "callwarden-alm-executor.md",
+        "callwarden-alm-reviewer.md",
+        "callwarden-alm-tester.md",
+        "callwarden-alm-adjudicator.md",
+        "dispatch-protocol.md",
+    }
+)
 
 # smoke.txt 的路径基准声明（仓库根一行）。smoke.txt 记录的是**目标仓**的回归集
 # （如 callwarden 的测试文件）；技能包抽成独立仓后不再与那些文件同仓，若仍按自身

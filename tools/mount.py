@@ -2,7 +2,8 @@
 """挂载本仓的技能包与专家团到各宿主，并检查漂移。
 
 为什么需要它：WorkBuddy 只从固定路径加载（`~/.workbuddy/skills`、
-`~/.workbuddy/plugins/marketplaces/*/plugins/*` → `cache`），**仓库本身不能当加载路径**。
+`~/.workbuddy/plugins/marketplaces/*/plugins/*` → `cache`），Trae CN 只认
+`~/.trae-cn/skills/<pkg>/`，**仓库本身不能当加载路径**。
 于是形态只能是「仓库 = 源，挂载点 = 投影」，而手工拷贝必然漂移——`agent-commons`
 与它派生的专家包就是这么漂的（副本晚一天生成，靠运气保持一致）。
 
@@ -12,6 +13,8 @@
     python tools/mount.py --check              # 只报告（CI 用）
     python tools/mount.py --apply              # 全部宿主写入
     python tools/mount.py --apply --host expert
+    python tools/mount.py --apply --host codex-expert  # Codex 原生代理与调用技能
+    python tools/mount.py --apply --host trae  # Trae CN 技能目录
     python tools/mount.py --check --json
 
 退出码（与仓库既有三态一致）：0=一致/成功，2=漂移或前置缺失，64=用法错误。
@@ -48,7 +51,24 @@ CODEX_HOME = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expand
 CODEX_AGENTS = CODEX_HOME / "AGENTS.md"
 SNIPPETS = REPO_ROOT / "references"
 
+# Trae CN 与 install.ps1 同口径：宿主未真实安装就不装，避免在没装 Trae 的机器上
+# 把 --check 变成一片假红。判据不能只看目录存在——~/.codex 空壳就是反例（只有
+# 一个隐藏标记文件，没有 AGENTS.md / skills）。argv.json 等配置文件由 Trae 自身
+# 写入，任一存在才说明宿主真的初始化过；版本差异下文件名可能增减，故用 any。
+TRAE_HOME = Path.home() / ".trae-cn"
+TRAE_SKILLS = TRAE_HOME / "skills"
+TRAE_MARKERS = ("argv.json", "plugin-config.json", "installed-plugins.json")
+
+
+def trae_installed() -> bool:
+    """Trae 是否真实安装：目录存在且有自身写入的配置文件。"""
+    return TRAE_HOME.is_dir() and any((TRAE_HOME / m).is_file() for m in TRAE_MARKERS)
+
 PACKAGES = ("requirements-cw", "code-review-cw", "test-cw")
+# 专家团的角色文件不能复制进 skills/（否则「仓库=源」退化成两份说明），
+# 因此单独成包、安装期从 experts/ 投影——与 kernel 门禁同一套注入机制。
+TEAM_PACKAGE = "callwarden-alm"
+SKILL_PACKAGES = PACKAGES + (TEAM_PACKAGE,)
 ASSET_DIRS = ("references", "scripts", "assets")
 EXTRA_FILES = ("README.md",)
 GATES_NAME = "cw-gates.md"
@@ -92,6 +112,27 @@ def _skill_plan(pkg: str) -> dict[str, Path]:
             if item.is_file() and not _ignored(item.relative_to(base)):
                 plan[f"{name}/{item.relative_to(base).as_posix()}"] = item
     plan[f"references/{GATES_NAME}"] = GATES
+    if pkg == TEAM_PACKAGE:
+        plan.update(_team_injections())
+    return plan
+
+
+def _team_injections() -> dict[str, Path]:
+    """团队技能包的安装期投影：角色文件与派工规程，源在 ``experts/``。
+
+    返回空字典表示源缺失；调用方（``main``）已先做 fail-closed 前置检查，
+    不会把缺角色的包静默铺到宿主。
+    """
+    if not EXPERT_ROOT.is_dir():
+        return {}
+    plan = {
+        f"references/{item.name}": item
+        for item in sorted((EXPERT_ROOT / "agents").glob("*.md"))
+        if item.is_file()
+    }
+    protocol = EXPERT_ROOT / "docs" / "dispatch-protocol.md"
+    if protocol.is_file():
+        plan["references/dispatch-protocol.md"] = protocol
     return plan
 
 
@@ -298,11 +339,14 @@ def agents_apply(dest: Path = CODEX_AGENTS) -> int:
 
 
 def targets(host: str) -> list[tuple[str, Path, dict[str, Path]]]:
-    """组装 (标签, 落点, 计划) 三元组。host 取 all/skills/expert。"""
+    """组装 (标签, 落点, 计划) 三元组。host 取 all/skills/expert/codex/codex-expert/trae。"""
     out: list[tuple[str, Path, dict[str, Path]]] = []
     if host in ("all", "skills"):
-        for pkg in PACKAGES:
+        for pkg in SKILL_PACKAGES:
             out.append((f"workbuddy-skills/{pkg}", WB_SKILLS / pkg, _skill_plan(pkg)))
+    if host == "trae" or (host == "all" and trae_installed()):
+        for pkg in SKILL_PACKAGES:
+            out.append((f"trae-skills/{pkg}", TRAE_SKILLS / pkg, _skill_plan(pkg)))
     if host in ("all", "expert"):
         version = expert_version()
         plan = _expert_plan()
@@ -320,8 +364,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--host",
         default="all",
-        choices=("all", "skills", "expert", "codex", "codex-expert"),
-        help="只处理某类目标（codex=AGENTS.md 注入段，codex-expert=原生代理与调用技能）",
+        choices=("all", "skills", "expert", "codex", "codex-expert", "trae"),
+        help=(
+            "只处理某类目标（指装什么，非装到哪个产品）："
+            "skills=WorkBuddy 技能(~/.workbuddy/skills)，"
+            "expert=WorkBuddy 专家团(~/.workbuddy/plugins)，"
+            "codex=AGENTS.md 注入段，codex-expert=Codex 原生代理与调用技能，"
+            "trae=Trae CN 技能目录，all=以上全部"
+        ),
     )
     parser.add_argument(
         "--check-source",
@@ -340,7 +390,8 @@ def main(argv: list[str] | None = None) -> int:
     if not SKILLS_ROOT.is_dir():
         print(f"失败：找不到技能根 {SKILLS_ROOT}", file=sys.stderr)
         return EXIT_VIOLATION
-    if args.host in ("all", "expert", "codex-expert") and not EXPERT_ROOT.is_dir():
+    if args.host != "codex" and not EXPERT_ROOT.is_dir():
+        # 团队技能包的角色文件从这里注入；缺源时必须 fail-closed，不能铺出缺角色的包。
         print(f"失败：找不到专家团 {EXPERT_ROOT}", file=sys.stderr)
         return EXIT_VIOLATION
     if args.host in ("all", "codex") and not SNIPPETS.is_dir():
@@ -351,7 +402,7 @@ def main(argv: list[str] | None = None) -> int:
         # CI 上没有 ~/.workbuddy 落点，--check 会全报缺失；这里只验证「仓内源能合成出
         # 完整包」，覆盖门禁文件、技能包与专家团声明的完整性，不产生假红。
         try:
-            plans = {pkg: _skill_plan(pkg) for pkg in PACKAGES}
+            plans = {pkg: _skill_plan(pkg) for pkg in SKILL_PACKAGES}
             plans[EXPERT_NAME] = _expert_plan()
             codex_files = len(codex_expert_plan(CODEX_HOME))
         except (OSError, ValueError) as exc:
@@ -420,7 +471,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"       - {r['target']}: {p}", file=sys.stderr)
 
     if args.apply:
-        print(f"\n挂载完成：{len(results)} 个落点")
+        print(f"\n挂载完成：{len(results)} 个落点（host={args.host}）")
         print("重启宿主会话后生效（技能列表按目录签名缓存，会自动重建）。")
         return EXIT_OK
 

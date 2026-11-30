@@ -19,7 +19,8 @@ cw-alm/
 ├── skills/
 │   ├── requirements-cw/        需求端 R0→R4（澄清→可视化→符号锚定→契约卡→注入）
 │   ├── code-review-cw/         审查端（图谱选靶→只读审查→建单，PASS/BLOCKED）
-│   └── test-cw/                验收端（六条件判据 + 八段证据 + 冻结冒烟集）
+│   ├── test-cw/                验收端（六条件判据 + 八段证据 + 冻结冒烟集）
+│   └── callwarden-alm/         团队端（六角色路由 + 派工规程，安装期从 experts/ 注入）
 ├── experts/callwarden-alm/     六个可跨宿主使用的角色 + 共享派工规程 + WorkBuddy 适配
 ├── references/                 AGENTS.md 注入段单一源（3 个 snippet，两边共读）
 ├── tools/
@@ -50,10 +51,15 @@ cw-alm/
 | OpenAI Codex | `~/.codex/skills/<pkg>/`（技能本体）+ `~/.codex/AGENTS.md` 注入段 | `powershell -File skills/<pkg>/install.ps1` / `python tools/mount.py --apply --host codex` |
 | Codex 原生专家团 | `~/.codex/agents/callwarden-alm-*.toml` + `~/.codex/skills/callwarden-alm/` | `python tools/mount.py --apply --host codex-expert` |
 | Claude Code | `~/.claude/skills/<pkg>/` | `powershell -File skills/<pkg>/install.ps1` |
-| Trae CN | `~/.trae-cn/skills/<pkg>/`（目录存在才装） | 同上 |
+| Trae CN | `~/.trae-cn/skills/<pkg>/`（标记文件存在才装） | `python tools/mount.py --apply --host trae` / `powershell -File skills/<pkg>/install.ps1` |
 
 WorkBuddy 原生挂载同步市场目录和版本化 `cache/`。新会话从缓存副本加载专家包。
 `mount.py` 已按 `plugin.json` 的 version 自动算出 cache 目录名。
+
+> `--host` 的取值表示「装哪一类目标」，不是「装到哪个产品」：`skills` 与 `expert`
+> 都写进 `~/.workbuddy/`，只是产物类型不同（技能包 / 专家团）；`codex`、`codex-expert`、
+> `trae` 才是按产品/入口命名的落点。传 `workbuddy`、`codebuddy` 会报 `invalid choice`。
+> 包内 `.codebuddy-plugin/` 只是元数据目录的历史叫法，与安装到哪个宿主无关。
 
 ### Codex 原生调用
 
@@ -78,8 +84,9 @@ python tools/mount.py --check --host codex-expert
 
 ```bash
 python tools/check_packages.py          # 结构自检，三态 0/2/64（需相邻 callwarden 仓）
-python -m pytest tests/ -q              # 30 例守卫单测（CI 上 smoke 相关 2 例自动 skip）
+python -m pytest tests/ -q              # 37 例守卫单测（CI 上 smoke 相关 2 例自动 skip）
 python tools/mount.py --check           # 漂移检测（含 codex/AGENTS.md），0=一致 2=漂移 64=用法错
+python tools/mount.py --check --host trae  # 只检 Trae CN 技能目录
 python tools/mount.py --check-source    # 只校验仓内可合成，不依赖宿主落点（CI 用）
 python tools/mount.py --check --json    # CI 解析用
 ```
@@ -103,9 +110,10 @@ python <expert-manager>/scripts/validate_expert.py \
 
 ## 已知债务
 
-1. **两个挂载入口共存（已收敛内容，未合并脚本）**：`mount.py` 管 WorkBuddy 与 Codex 的
-   AGENTS.md 注入段；`install.ps1` 管 Codex/Claude/Trae 的技能本体拷贝。宿主集合有重叠但
-   正文已收敛到 `references/agents-md-snippet-<pkg>.md`，两边读同一份，不会再各写一份。
+1. **两个挂载入口共存（已收敛内容，未合并脚本）**：`mount.py` 管 WorkBuddy、Codex 的
+   AGENTS.md 注入段与 Trae 技能目录；`install.ps1` 管 Codex/Claude/Trae 的技能本体拷贝。
+   宿主集合有重叠但正文已收敛到 `references/agents-md-snippet-<pkg>.md`，两边读同一份，
+   不会再各写一份。团队包的角色文件同样只在 `experts/` 存一份，安装期投影。
 2. **专家包版本号停在 1.0.0**：没有安装/更新脚本驱动真实升级，只改 `plugin.json` 版本号会
    制造「市场注册表 vs 包」的静默不一致。
 3. **设计溯源留在 callwarden 仓** `.design/skillpkg-guard/` 与 `.design/parking-lot.md`：
