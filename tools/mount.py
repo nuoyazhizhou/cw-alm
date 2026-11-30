@@ -555,12 +555,12 @@ def _portable_plan(profile: HostProfile, root: Path, project: Path | None) -> di
             resources.extend(f"skill://{(visible_root / 'skills' / pkg / 'SKILL.md').as_posix()}"
                              for pkg in SKILL_PACKAGES)
             # Kiro 对未声明 tools 的 agent 不授予任何读写/shell 工具，必须显式声明。
+            # 不要写 allowedTools：实测带 allowedTools 的 agent 会被工作流注册表跳过（not registered）。
             profile_data = {
                 "name": name,
                 "description": description,
                 "prompt": instructions,
                 "tools": ["read", "write", "shell"],
-                "allowedTools": ["read", "shell"],
                 "resources": resources,
             }
             body = json.dumps(profile_data, ensure_ascii=False, indent=2) + "\n"
