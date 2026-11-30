@@ -18,6 +18,9 @@ def _isolate(tmp_path, monkeypatch):
     monkeypatch.setattr(mount, "WB_CACHE", tmp_path / "cache" / "my-experts")
     monkeypatch.setattr(mount, "WB_MARKETPLACE", mount.WB_MARKET.parent)
     monkeypatch.setattr(mount, "MARKET_MANIFEST", mount.WB_MARKETPLACE / ".codebuddy-plugin" / "marketplace.json")
+    # 无账号快照 = 宿主未登录：install-list 落点应被跳过，不能碰真实 ~/.workbuddy
+    monkeypatch.setattr(mount, "WB_EXPERTS_ROOT", tmp_path / "experts" / "custom")
+    monkeypatch.setattr(mount, "WB_ACCOUNT_SNAPSHOT", tmp_path / "storage" / "skeleton" / "account-snapshot.json")
 
 
 def test_apply_registers_expert_and_check_detects_drift(tmp_path, monkeypatch):

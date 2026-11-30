@@ -50,6 +50,10 @@ WB_CACHE = WB_HOME / "plugins" / "cache" / "my-experts"
 # 专家中心只读 marketplace.json 注册表；只投影文件不写注册表 = 包在磁盘上但界面不可见。
 WB_MARKETPLACE = WB_MARKET.parent
 MARKET_MANIFEST = WB_MARKETPLACE / ".codebuddy-plugin" / "marketplace.json"
+# 注册表只解决「可发现」，真正决定专家中心是否显示的是「当前账号」的已安装清单。
+# 该清单按 uid 隔离，切账号不继承；mount.py 此前不写它，导致跨账号漏装且 --check 假绿。
+WB_ACCOUNT_SNAPSHOT = WB_HOME / "storage" / "skeleton" / "account-snapshot.json"
+WB_EXPERTS_ROOT = WB_HOME / "experts" / "custom"
 
 # Codex 的 AGENTS.md 注入段也收敛到仓根同一份单一源：
 # 以前三个 install.ps1 各存一份正文，改了技能却忘了改常驻指令是常态。
@@ -329,6 +333,74 @@ def marketplace_uninstall() -> int:
         staged.replace(MARKET_MANIFEST)
     finally:
         staged.unlink(missing_ok=True)
+    return len(kept)
+
+
+def active_workbuddy_uid() -> str | None:
+    """当前登录账号 uid；宿主未登录或未安装时返回 None。
+
+    ``~/.workbuddy/experts/custom/`` 下有多个 uid 目录，靠目录名猜测会装错账号。
+    宿主自己在 ``storage/skeleton/account-snapshot.json`` 写 primary.uid，这才是权威源。
+    取不到时跳过本落点（与 Trae 未安装同理）：CI 没有 WorkBuddy 时不应制造假红。
+    """
+    try:
+        data = json.loads(WB_ACCOUNT_SNAPSHOT.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    primary = data.get("primary") if isinstance(data, dict) else None
+    uid = primary.get("uid") if isinstance(primary, dict) else None
+    return uid if isinstance(uid, str) and uid else None
+
+
+def install_list_path(uid: str) -> Path:
+    """当前账号的「已安装专家」清单路径。"""
+    return WB_EXPERTS_ROOT / uid / "experts.json"
+
+
+def _read_install_list(path: Path) -> list[str]:
+    if not path.is_file():
+        return []
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(data, list) or any(not isinstance(item, str) for item in data):
+        raise ValueError(f"已安装专家清单格式异常（应为字符串数组）：{path}")
+    return data
+
+
+def _write_install_list(path: Path, entries: list[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _replace_bytes(path, (json.dumps(entries, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+
+
+def install_list_diff(uid: str) -> list[str]:
+    """当前账号是否已把本包登记为「已安装」（专家中心显示的前置条件）。"""
+    path = install_list_path(uid)
+    if not path.is_file():
+        return [f"账号 {uid} 未安装 {EXPERT_NAME}（清单缺失：{path}）"]
+    entries = _read_install_list(path)
+    if EXPERT_NAME not in entries:
+        return [f"账号 {uid} 的已安装清单缺少 {EXPERT_NAME}（专家中心不可见）"]
+    return []
+
+
+def install_list_apply(uid: str) -> int:
+    """幂等把本包加入当前账号清单，保留其他条目和 uid 目录。返回条目数。"""
+    path = install_list_path(uid)
+    entries = _read_install_list(path)
+    if EXPERT_NAME not in entries:
+        entries.append(EXPERT_NAME)
+        _write_install_list(path, entries)
+    return len(entries)
+
+
+def install_list_uninstall(uid: str) -> int:
+    """只从当前账号清单移除本包，其他账号和其他专家条目不动。返回剩余条目数。"""
+    path = install_list_path(uid)
+    if not path.is_file():
+        return 0
+    entries = _read_install_list(path)
+    kept = [item for item in entries if item != EXPERT_NAME]
+    if len(kept) != len(entries):
+        _write_install_list(path, kept)
     return len(kept)
 
 
@@ -756,6 +828,7 @@ def uninstall(host: str, json_output: bool, project: Path | None = None) -> int:
     removed = []
     sections = 0
     remaining = None
+    install_remaining = None
     try:
         portable_files = []
         portable_parents = set()
@@ -795,6 +868,9 @@ def uninstall(host: str, json_output: bool, project: Path | None = None) -> int:
                     parent.rmdir()
         if expert_dirs:
             remaining = marketplace_uninstall()
+            uid = active_workbuddy_uid()
+            if uid:
+                install_remaining = install_list_uninstall(uid)
     except (OSError, ValueError) as exc:
         print(f"失败：{exc}", file=sys.stderr)
         return EXIT_VIOLATION
@@ -803,11 +879,15 @@ def uninstall(host: str, json_output: bool, project: Path | None = None) -> int:
         payload = {"ok": True, "host": host, "removed": removed, "removed_sections": sections}
         if remaining is not None:
             payload["registry_plugins"] = remaining
+        if install_remaining is not None:
+            payload["installed_experts"] = install_remaining
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         print(f"UNINSTALL {host}：清理 {len(removed)} 个落点，移除 {sections} 段 AGENTS.md 注入")
         if remaining is not None:
             print(f"  注册表剩余 {remaining} 个条目")
+        if install_remaining is not None:
+            print(f"  当前账号已安装专家剩余 {install_remaining} 个")
         for path in removed:
             print(f"  removed {path}")
     return EXIT_OK
@@ -992,6 +1072,29 @@ def main(argv: list[str] | None = None) -> int:
         if args.apply:
             count = marketplace_apply()
             print(f"APPLY {'workbuddy-marketplace/registration':<46} plugins={count}")
+
+    # 注册表只让专家「可发现」；专家中心是否显示还取决于当前账号的已安装清单。
+    # 跨账号切换时清单不继承，所以必须随 apply/check/uninstall 一起同步，否则假绿。
+    uid = active_workbuddy_uid() if args.host in ("all", "expert") else None
+    if uid:
+        try:
+            problems = install_list_diff(uid)
+        except (OSError, ValueError) as exc:
+            print(f"失败：{exc}", file=sys.stderr)
+            return EXIT_VIOLATION
+        drifted += bool(problems)
+        results.append(
+            {
+                "target": "workbuddy-installed-experts",
+                "path": str(install_list_path(uid)),
+                "files": 1,
+                "ok": not problems,
+                "problems": problems,
+            }
+        )
+        if args.apply:
+            count = install_list_apply(uid)
+            print(f"APPLY {'workbuddy-installed-experts':<46} experts={count}")
 
     if args.json:
         print(json.dumps({"ok": not drifted, "targets": results}, ensure_ascii=False, indent=2))

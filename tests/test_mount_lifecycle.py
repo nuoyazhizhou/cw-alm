@@ -22,6 +22,8 @@ def homes(tmp_path, monkeypatch):
         "WB_MARKET": marketplace / "plugins",
         "WB_CACHE": wb / "plugins" / "cache" / "my-experts",
         "MARKET_MANIFEST": marketplace / ".codebuddy-plugin" / "marketplace.json",
+        "WB_EXPERTS_ROOT": wb / "experts" / "custom",
+        "WB_ACCOUNT_SNAPSHOT": wb / "storage" / "skeleton" / "account-snapshot.json",
         "CODEX_HOME": codex,
         "CODEX_AGENTS": codex / "AGENTS.md",
         "TRAE_HOME": trae,

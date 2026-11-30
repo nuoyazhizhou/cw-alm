@@ -46,7 +46,7 @@ cw-alm/
 | 宿主 | 落点 | 命令 |
 |---|---|---|
 | WorkBuddy 技能 | `~/.workbuddy/skills/<pkg>/` | `python tools/mount.py --apply --host skills` |
-| WorkBuddy 专家团 | `~/.workbuddy/plugins/marketplaces/my-experts/plugins/callwarden-alm/` + `plugins/cache/my-experts/callwarden-alm/<ver>/` | `python tools/mount.py --apply --host expert` |
+| WorkBuddy 专家团 | `~/.workbuddy/plugins/marketplaces/my-experts/plugins/callwarden-alm/` + `plugins/cache/my-experts/callwarden-alm/<ver>/` + `~/.workbuddy/experts/custom/<uid>/experts.json`（当前账号） | `python tools/mount.py --apply --host expert` |
 | 独立 agent 会话 | 从仓库或分发目录读取角色文件与规程 | [角色包入口](experts/callwarden-alm/README.md) |
 | OpenAI Codex | `~/.codex/skills/<pkg>/`（技能本体）+ `~/.codex/AGENTS.md` 注入段 | `powershell -File skills/<pkg>/install.ps1` / `python tools/mount.py --apply --host codex` |
 | Codex 原生专家团 | `~/.codex/agents/callwarden-alm-*.toml` + `~/.codex/skills/callwarden-alm/` | `python tools/mount.py --apply --host codex-expert` |
@@ -62,12 +62,20 @@ WorkBuddy 原生挂载同步市场目录和版本化 `cache/`，并自动把专�
 > 注册步骤；`--check --host expert` 也会校验注册条目，未登记时报漂移而非假 OK。
 > 注册采用幂等合并，不会覆盖 `marketplace.json` 中其他专家的条目。
 
+> **注册还不够：必须写入「当前账号」的已安装清单**。WorkBuddy 把「我的专家」按 uid
+> 隔离在 `~/.workbuddy/experts/custom/<uid>/experts.json`，切换账号不继承。只用文件投影
+> + 注册表安装时，另一账号下文件全在、`--check` 全绿，专家中心却看不到——这是假绿。
+> `--apply --host expert` 现已把本包幂等加入当前 uid 的清单，`--check` 会校验该条目，
+> `--uninstall` 只移除本包条目。当前 uid 取自宿主写入的
+> `storage/skeleton/account-snapshot.json` 的 `primary.uid`；未登录（如 CI）则跳过该落点。
+
 每个 `--host` 目标都支持 `--apply`、`--check` 和 `--uninstall`。安装和卸载
 与检查模式互斥。卸载时指定目标，例如 `python tools/mount.py --uninstall --host codex-expert`。
 
-- `--uninstall --host expert` 删除 market 和 cache 两个落点，并移除本包登记。
-  检出 WorkBuddy 占用标记时返回 `2`，保留全部落点和注册表。
-  卸载保留其他专家条目及用户注册表的元数据。卸载后 `--check` 会报告本包缺失。
+- `--uninstall --host expert` 删除 market 和 cache 两个落点、移除本包登记，
+  并从当前账号已安装清单移除本包条目。检出 WorkBuddy 占用标记时返回 `2`，
+  保留全部落点、注册表和账号清单。卸载保留其他专家条目、其他账号清单及用户注册表元数据。
+  卸载后 `--check` 会报告本包缺失。
 - `--uninstall --host codex` 移除本仓在 `AGENTS.md` 里的三个注入段，保留其余内容。
 - `--uninstall --host codex-expert` 移除本仓安装的原生代理、入口技能和托管角色包，
   保留个人代理、技能和 `AGENTS.md`。
