@@ -3,3 +3,8 @@ __pycache__/
 *.pyo
 .pytest_cache/
 .in_use/
+
+# 并发/回归测试临时沙箱（描述-短hash 格式，由测试运行时创建）
+.*-race-[0-9a-f]*/
+.*-repro-[0-9a-f]*/
+.*-smoke-[0-9a-f]*/
