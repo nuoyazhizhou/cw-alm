@@ -62,6 +62,10 @@ WorkBuddy 原生挂载同步市场目录和版本化 `cache/`，并自动把专�
 > 注册步骤；`--check --host expert` 也会校验注册条目，未登记时报漂移而非假 OK。
 > 注册采用幂等合并，不会覆盖 `marketplace.json` 中其他专家的条目。
 
+卸载用 `python tools/mount.py --uninstall --host expert`：删除两个文件落点并从注册表
+移除本包（有他人条目时保留他人、只删本包）。幂等，可重复执行；卸载后 `--check`
+应报三处全缺，再 `--apply` 可完整恢复。
+
 > `--host` 的取值表示「装哪一类目标」，不是「装到哪个产品」：`skills` 与 `expert`
 > 都写进 `~/.workbuddy/`，只是产物类型不同（技能包 / 专家团）；`codex`、`codex-expert`、
 > `trae` 才是按产品/入口命名的落点。传 `workbuddy`、`codebuddy` 会报 `invalid choice`。

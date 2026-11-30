@@ -12,6 +12,7 @@
 用法：
     python tools/mount.py --check              # 只报告（CI 用）
     python tools/mount.py --apply              # 全部宿主写入
+    python tools/mount.py --uninstall --host expert  # 卸载专家团（含注册）
     python tools/mount.py --apply --host expert
     python tools/mount.py --apply --host codex-expert  # Codex 原生代理与调用技能
     python tools/mount.py --apply --host trae  # Trae CN 技能目录
@@ -178,14 +179,19 @@ def _marketplace_entry() -> dict[str, str]:
 
 def _read_marketplace() -> dict:
     """读现有注册表；不存在或格式损坏时返回空骨架。"""
+    skeleton = {
+        "name": WB_MARKETPLACE.name,
+        "description": f"{WB_MARKETPLACE.name} marketplace (auto-generated)",
+        "plugins": [],
+    }
     if not MARKET_MANIFEST.is_file():
-        return {"name": WB_MARKETPLACE.name, "description": "", "plugins": []}
+        return skeleton
     try:
         data = json.loads(MARKET_MANIFEST.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
-        return {"name": WB_MARKETPLACE.name, "description": "", "plugins": []}
+        return skeleton
     if not isinstance(data, dict):
-        return {"name": WB_MARKETPLACE.name, "description": "", "plugins": []}
+        return skeleton
     if not isinstance(data.get("plugins"), list):
         data["plugins"] = []
     return data
@@ -225,7 +231,8 @@ def marketplace_apply() -> int:
     if not replaced:
         data["plugins"].append(entry)
     data.setdefault("name", WB_MARKETPLACE.name)
-    data.setdefault("description", f"{WB_MARKETPLACE.name} marketplace (auto-generated)")
+    if not data.get("description"):
+        data["description"] = f"{WB_MARKETPLACE.name} marketplace (auto-generated)"
 
     MARKET_MANIFEST.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
@@ -239,6 +246,36 @@ def marketplace_apply() -> int:
     finally:
         staged.unlink(missing_ok=True)
     return len(data["plugins"])
+
+
+def marketplace_uninstall() -> int:
+    """从注册表移除本包；幂等。返回剩余条目数。
+
+    没有他人条目时一并删掉注册表文件，让落点回到「从未安装」的干净状态——
+    这样 --uninstall 后再 --check 应报三处全缺，便于验证重装。
+    """
+    if not MARKET_MANIFEST.is_file():
+        return 0
+    data = _read_marketplace()
+    kept = [
+        p for p in data["plugins"]
+        if not (isinstance(p, dict) and p.get("name") == EXPERT_NAME)
+    ]
+    if not kept:
+        MARKET_MANIFEST.unlink()
+        return 0
+    data["plugins"] = kept
+    payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    with tempfile.NamedTemporaryFile(
+        dir=MARKET_MANIFEST.parent, delete=False, mode="w", encoding="utf-8"
+    ) as stream:
+        staged = Path(stream.name)
+        stream.write(payload)
+    try:
+        staged.replace(MARKET_MANIFEST)
+    finally:
+        staged.unlink(missing_ok=True)
+    return len(kept)
 
 
 def codex_expert_plan(codex_home: Path) -> dict[Path, bytes]:
@@ -446,6 +483,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="挂载跨宿主技能包与专家团，并检查漂移")
     parser.add_argument("--check", action="store_true", help="只比对不落盘（默认行为）")
     parser.add_argument("--apply", action="store_true", help="写入落点")
+    parser.add_argument("--uninstall", action="store_true", help="卸载落点（含注册；与 --apply 互斥）")
     parser.add_argument(
         "--host",
         default="all",
@@ -468,6 +506,30 @@ def main(argv: list[str] | None = None) -> int:
         args = parser.parse_args(argv)
     except SystemExit as exc:  # --help → 0；用法错 → argparse 抛 2，统一转 64
         return EXIT_OK if not exc.code else EXIT_USAGE
+
+    if args.uninstall:
+        # 卸载不需要仓内源（注册表按名字移除，不读 plugin.json），故放在前置检查前。
+        if args.apply:
+            print("失败：--uninstall 与 --apply 互斥", file=sys.stderr)
+            return EXIT_USAGE
+        if args.host not in ("all", "expert"):
+            print(f"失败：--uninstall 仅支持 --host expert（收到 {args.host}）", file=sys.stderr)
+            return EXIT_USAGE
+        removed: list[str] = []
+        for dest in (WB_MARKET / EXPERT_NAME, WB_CACHE / EXPERT_NAME):
+            if dest.is_dir():
+                shutil.rmtree(dest)
+                removed.append(str(dest))
+        remaining = marketplace_uninstall()
+        print(f"UNINSTALL {EXPERT_NAME}：删除 {len(removed)} 个落点目录，注册表剩余 {remaining} 个条目")
+        for path in removed:
+            print(f"  removed {path}")
+        if args.json:
+            print(json.dumps(
+                {"ok": True, "uninstalled": EXPERT_NAME, "removed": removed, "registry_plugins": remaining},
+                ensure_ascii=False, indent=2,
+            ))
+        return EXIT_OK
 
     if not GATES.is_file():
         print(f"失败：找不到门禁唯一源 {GATES}", file=sys.stderr)

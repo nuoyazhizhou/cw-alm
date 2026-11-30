@@ -86,3 +86,39 @@ def test_orphaned_marker_is_ignored(tmp_path, monkeypatch):
     # apply 也不应删除宿主标记。
     assert mount.main(["--apply", "--host", "expert"]) == 0
     assert (cache / ".orphaned_at").is_file()
+
+
+def test_uninstall_then_reapply_full_cycle(tmp_path, monkeypatch):
+    """卸载必须让落点回到全缺（含注册表），再 apply 能完整恢复。"""
+    _isolate(tmp_path, monkeypatch)
+    assert mount.main(["--apply", "--host", "expert"]) == 0
+    assert mount.main(["--check", "--host", "expert"]) == 0
+
+    assert mount.main(["--uninstall", "--host", "expert"]) == 0
+    assert not (mount.WB_MARKET / "callwarden-alm").exists()
+    assert not (mount.WB_CACHE / "callwarden-alm").exists()
+    assert not mount.MARKET_MANIFEST.exists()
+    assert mount.main(["--check", "--host", "expert"]) == 2
+
+    # 幂等：重复卸载不报错。
+    assert mount.main(["--uninstall", "--host", "expert"]) == 0
+
+    # 重装后三处全 OK。
+    assert mount.main(["--apply", "--host", "expert"]) == 0
+    assert mount.main(["--check", "--host", "expert"]) == 0
+
+
+def test_uninstall_keeps_other_experts_and_rejects_apply(tmp_path, monkeypatch):
+    """卸载只移本包；--uninstall 与 --apply 互斥。"""
+    _isolate(tmp_path, monkeypatch)
+    assert mount.main(["--apply", "--host", "expert"]) == 0
+    data = json.loads(mount.MARKET_MANIFEST.read_text(encoding="utf-8"))
+    data["plugins"].append({"name": "other-expert", "source": "./plugins/other-expert", "version": "2.0"})
+    mount.MARKET_MANIFEST.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    assert mount.main(["--uninstall", "--host", "expert"]) == 0
+    after = json.loads(mount.MARKET_MANIFEST.read_text(encoding="utf-8"))
+    assert [p["name"] for p in after["plugins"]] == ["other-expert"]
+    assert mount.marketplace_diff()  # 本包未注册 -> 报漂移
+
+    assert mount.main(["--uninstall", "--apply", "--host", "expert"]) == 64
