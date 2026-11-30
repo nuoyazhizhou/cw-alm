@@ -482,7 +482,15 @@ def _portable_plan(profile: HostProfile, root: Path, project: Path | None) -> di
             resources = [f"file://{(references / item).as_posix()}" for item in (role, "dispatch-protocol.md")]
             resources.extend(f"skill://{(visible_root / 'skills' / pkg / 'SKILL.md').as_posix()}"
                              for pkg in SKILL_PACKAGES)
-            profile_data = {"name": name, "description": description, "prompt": instructions, "resources": resources}
+            # Kiro 对未声明 tools 的 agent 不授予任何读写/shell 工具，必须显式声明。
+            profile_data = {
+                "name": name,
+                "description": description,
+                "prompt": instructions,
+                "tools": ["read", "write", "shell"],
+                "allowedTools": ["read", "shell"],
+                "resources": resources,
+            }
             body = json.dumps(profile_data, ensure_ascii=False, indent=2) + "\n"
         else:
             role_field = "mode: subagent" if profile.agent_format == "opencode" else f"name: {name}"
