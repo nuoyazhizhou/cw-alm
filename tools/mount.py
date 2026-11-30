@@ -354,6 +354,28 @@ def sync_codex_expert(codex_home: Path, write: bool) -> tuple[int, list[str]]:
     return len(plan), problems
 
 
+def _host_consumed_settings(
+    label: str, problems: list[str], plan: dict[str, Path]
+) -> list[str]:
+    """放行宿主认领 Team 专家团时对 market 落点 settings.json 的消费。
+
+    宿主装载 Team 型专家团时会读走 market 包里的 `settings.json`（内容即主理人
+    绑定 `{"agent": "<team>-team-lead"}`）来确定用谁当主理人，这是成功认领的
+    标志，不是丢文件。但放行有严格前提：实际加载的 cache 副本必须存在且逐字节
+    等于仓内源——否则仍是真的缺失/篡改，照常报漂移。
+    """
+    if label != f"workbuddy-market/{EXPERT_NAME}" or "缺失 settings.json" not in problems:
+        return problems
+    version = expert_version()
+    if not version:
+        return problems
+    expected = plan.get("settings.json")
+    cached = WB_CACHE / EXPERT_NAME / version / "settings.json"
+    if expected and cached.is_file() and sha256(cached) == sha256(expected):
+        return [p for p in problems if p != "缺失 settings.json"]
+    return problems
+
+
 def diff(plan: dict[str, Path], dest: Path) -> list[str]:
     """比对计划与落点，返回差异描述（空列表 = 一致）。"""
     problems: list[str] = []
@@ -599,7 +621,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"APPLY {'codex-expert':<46} files={count}")
 
     for label, dest, plan in targets(args.host):
-        problems = diff(plan, dest)
+        problems = _host_consumed_settings(label, diff(plan, dest), plan)
         drifted += bool(problems)
         results.append(
             {"target": label, "path": str(dest), "files": len(plan), "ok": not problems, "problems": problems}

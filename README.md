@@ -66,6 +66,11 @@ WorkBuddy 原生挂载同步市场目录和版本化 `cache/`，并自动把专�
 移除本包（有他人条目时保留他人、只删本包）。幂等，可重复执行；卸载后 `--check`
 应报三处全缺，再 `--apply` 可完整恢复。
 
+> **宿主会消费 market 端的 `settings.json`**：WorkBuddy 认领 Team 型专家团时读走
+> `settings.json`（主理人绑定）来确定用哪个 agent 带队，这是加载成功的标志。
+> `--check` 只在 cache 副本存在且逐字节等于仓内源时放行这种缺失；若 cache 也丢了
+> 或被改，仍报漂移，不会掩盖真问题。
+
 > `--host` 的取值表示「装哪一类目标」，不是「装到哪个产品」：`skills` 与 `expert`
 > 都写进 `~/.workbuddy/`，只是产物类型不同（技能包 / 专家团）；`codex`、`codex-expert`、
 > `trae` 才是按产品/入口命名的落点。传 `workbuddy`、`codebuddy` 会报 `invalid choice`。

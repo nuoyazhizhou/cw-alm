@@ -108,6 +108,39 @@ def test_uninstall_then_reapply_full_cycle(tmp_path, monkeypatch):
     assert mount.main(["--check", "--host", "expert"]) == 0
 
 
+def test_host_consumed_settings_is_not_drift_when_cache_intact(tmp_path, monkeypatch):
+    """宿主认领后消费 market 的 settings.json，cache 完好 => 不算漂移。"""
+    _isolate(tmp_path, monkeypatch)
+    assert mount.main(["--apply", "--host", "expert"]) == 0
+    market = mount.WB_MARKET / "callwarden-alm"
+    (market / "settings.json").unlink()
+
+    # cache 副本完好：check 应放行。
+    assert mount.main(["--check", "--host", "expert"]) == 0
+    problems = mount.diff(mount._expert_plan(), market)
+    assert "缺失 settings.json" in problems  # 原始 diff 仍报
+    assert mount._host_consumed_settings(
+        "workbuddy-market/callwarden-alm", problems, mount._expert_plan()
+    ) == []  # 过滤后放行
+
+
+def test_consumed_settings_still_drift_if_cache_missing_or_tampered(tmp_path, monkeypatch):
+    """cache 副本没了或被改 => 不能放行，必须报漂移。"""
+    _isolate(tmp_path, monkeypatch)
+    assert mount.main(["--apply", "--host", "expert"]) == 0
+    market = mount.WB_MARKET / "callwarden-alm"
+    cache_settings = mount.WB_CACHE / "callwarden-alm" / mount.expert_version() / "settings.json"
+    (market / "settings.json").unlink()
+
+    # 场景1：cache 副本也删了 -> 报漂移。
+    cache_settings.unlink()
+    assert mount.main(["--check", "--host", "expert"]) == 2
+
+    # 场景2：cache 副本被篡改 -> 也报漂移。
+    cache_settings.write_text('{"agent": "wrong-lead"}', encoding="utf-8")
+    assert mount.main(["--check", "--host", "expert"]) == 2
+
+
 def test_uninstall_keeps_other_experts_and_rejects_apply(tmp_path, monkeypatch):
     """卸载只移本包；--uninstall 与 --apply 互斥。"""
     _isolate(tmp_path, monkeypatch)
