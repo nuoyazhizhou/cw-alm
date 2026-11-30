@@ -44,6 +44,9 @@ WB_HOME = Path.home() / ".workbuddy"
 WB_SKILLS = WB_HOME / "skills"
 WB_MARKET = WB_HOME / "plugins" / "marketplaces" / "my-experts" / "plugins"
 WB_CACHE = WB_HOME / "plugins" / "cache" / "my-experts"
+# 专家中心只读 marketplace.json 注册表；只投影文件不写注册表 = 包在磁盘上但界面不可见。
+WB_MARKETPLACE = WB_MARKET.parent
+MARKET_MANIFEST = WB_MARKETPLACE / ".codebuddy-plugin" / "marketplace.json"
 
 # Codex 的 AGENTS.md 注入段也收敛到仓根同一份单一源：
 # 以前三个 install.ps1 各存一份正文，改了技能却忘了改常驻指令是常态。
@@ -79,8 +82,10 @@ CODEX_EXPERT_SKILL = REPO_ROOT / "tools" / "codex" / "SKILL.md"
 CODEX_AGENT_MARKER = b"# Managed by cw-alm tools/mount.py\n"
 CODEX_SKILL_MARKER = b"<!-- cw-alm:managed-native-entry -->"
 
-# `.in_use/<pid>` 是应用运行时的占用标记，不是包内容；参与比对会制造假漂移。
+# 应用运行时标记，不是包内容；参与比对会制造假漂移。
+# .in_use/<pid> 占用标记；.orphaned_at 是宿主未认领包时写的时间戳。
 SKIP_DIRS = frozenset({"__pycache__", ".in_use"})
+SKIP_FILES = frozenset({".orphaned_at"})
 SKIP_SUFFIXES = frozenset({".pyc", ".pyo"})
 
 
@@ -89,8 +94,12 @@ def sha256(path: Path) -> str:
 
 
 def _ignored(path: Path) -> bool:
-    """是否属于运行时产物（目录名或后缀）。"""
-    return bool(set(path.parts) & SKIP_DIRS) or path.suffix in SKIP_SUFFIXES
+    """是否属于运行时产物（目录名、文件名或后缀）。"""
+    return (
+        bool(set(path.parts) & SKIP_DIRS)
+        or path.name in SKIP_FILES
+        or path.suffix in SKIP_SUFFIXES
+    )
 
 
 def _skill_plan(pkg: str) -> dict[str, Path]:
@@ -154,6 +163,82 @@ def expert_version() -> str:
     except (OSError, ValueError):
         return ""
     return str(data.get("version") or "")
+
+
+def _marketplace_entry() -> dict[str, str]:
+    """从 plugin.json 生成 marketplace.json 的注册条目（单一源）。"""
+    data = json.loads((EXPERT_ROOT / EXPERT_PLUGIN).read_text(encoding="utf-8-sig"))
+    return {
+        "name": EXPERT_NAME,
+        "source": f"./plugins/{EXPERT_NAME}",
+        "description": str(data.get("description") or ""),
+        "version": str(data.get("version") or ""),
+    }
+
+
+def _read_marketplace() -> dict:
+    """读现有注册表；不存在或格式损坏时返回空骨架。"""
+    if not MARKET_MANIFEST.is_file():
+        return {"name": WB_MARKETPLACE.name, "description": "", "plugins": []}
+    try:
+        data = json.loads(MARKET_MANIFEST.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {"name": WB_MARKETPLACE.name, "description": "", "plugins": []}
+    if not isinstance(data, dict):
+        return {"name": WB_MARKETPLACE.name, "description": "", "plugins": []}
+    if not isinstance(data.get("plugins"), list):
+        data["plugins"] = []
+    return data
+
+
+def marketplace_diff() -> list[str]:
+    """专家是否已注册到 marketplace.json（专家中心可见性的前置条件）。
+
+    只投影文件不写注册表时，WorkBuddy 专家中心看不到包——这正是 ``--check``
+    此前报 OK 却界面空白的根因，必须纳入一致性校验。
+    """
+    problems: list[str] = []
+    if not MARKET_MANIFEST.is_file():
+        return [f"缺失注册表 {MARKET_MANIFEST}（专家中心不可见）"]
+    data = _read_marketplace()
+    entry = _marketplace_entry()
+    match = [p for p in data["plugins"] if isinstance(p, dict) and p.get("name") == EXPERT_NAME]
+    if not match:
+        return [f"注册表未登记 {EXPERT_NAME}（专家中心不可见）"]
+    actual = match[0]
+    for key, expected in entry.items():
+        if actual.get(key) != expected:
+            problems.append(f"注册表 {key} 不符（期望 {expected!r}）")
+    return problems
+
+
+def marketplace_apply() -> int:
+    """幂等登记专家：保留他人条目，只 upsert 本包；原子写入。返回条目数。"""
+    data = _read_marketplace()
+    entry = _marketplace_entry()
+    replaced = False
+    for i, plugin in enumerate(data["plugins"]):
+        if isinstance(plugin, dict) and plugin.get("name") == EXPERT_NAME:
+            data["plugins"][i] = entry
+            replaced = True
+            break
+    if not replaced:
+        data["plugins"].append(entry)
+    data.setdefault("name", WB_MARKETPLACE.name)
+    data.setdefault("description", f"{WB_MARKETPLACE.name} marketplace (auto-generated)")
+
+    MARKET_MANIFEST.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    with tempfile.NamedTemporaryFile(
+        dir=MARKET_MANIFEST.parent, delete=False, mode="w", encoding="utf-8"
+    ) as stream:
+        staged = Path(stream.name)
+        stream.write(payload)
+    try:
+        staged.replace(MARKET_MANIFEST)
+    finally:
+        staged.unlink(missing_ok=True)
+    return len(data["plugins"])
 
 
 def codex_expert_plan(codex_home: Path) -> dict[Path, bytes]:
@@ -460,6 +545,27 @@ def main(argv: list[str] | None = None) -> int:
         if args.apply:
             written = apply(plan, dest)
             print(f"APPLY {label:<46} files={written}")
+
+    # 专家团必须同时注册到 marketplace.json，否则文件投影 OK 但专家中心不可见。
+    if args.host in ("all", "expert"):
+        try:
+            problems = marketplace_diff()
+        except (OSError, ValueError) as exc:
+            print(f"失败：{exc}", file=sys.stderr)
+            return EXIT_VIOLATION
+        drifted += bool(problems)
+        results.append(
+            {
+                "target": "workbuddy-marketplace/registration",
+                "path": str(MARKET_MANIFEST),
+                "files": 1,
+                "ok": not problems,
+                "problems": problems,
+            }
+        )
+        if args.apply:
+            count = marketplace_apply()
+            print(f"APPLY {'workbuddy-marketplace/registration':<46} plugins={count}")
 
     if args.json:
         print(json.dumps({"ok": not drifted, "targets": results}, ensure_ascii=False, indent=2))

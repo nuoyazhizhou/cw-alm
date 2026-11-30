@@ -1,0 +1,88 @@
+"""专家团 marketplace 注册守卫（专家中心可见性前置条件）。
+
+``--apply --host expert`` 只投影文件而不写 marketplace.json 时，磁盘上的包
+在 WorkBuddy 专家中心不可见（宿主会标 .orphaned_at）。这些测试把「注册必须
+随 apply 自动发生、check 必须能检出未注册」钉死，防止回退成假 OK。
+"""
+
+import json
+
+from tools import mount
+
+
+def _isolate(tmp_path, monkeypatch):
+    """把三个专家落点全部指向临时目录，避免触碰真实 ~/.workbuddy。"""
+    monkeypatch.setattr(mount, "WB_MARKET", tmp_path / "marketplaces" / "my-experts" / "plugins")
+    monkeypatch.setattr(mount, "WB_CACHE", tmp_path / "cache" / "my-experts")
+    monkeypatch.setattr(mount, "WB_MARKETPLACE", mount.WB_MARKET.parent)
+    monkeypatch.setattr(mount, "MARKET_MANIFEST", mount.WB_MARKETPLACE / ".codebuddy-plugin" / "marketplace.json")
+
+
+def test_apply_registers_expert_and_check_detects_drift(tmp_path, monkeypatch):
+    _isolate(tmp_path, monkeypatch)
+
+    # 全新落点：check 必须报未注册（含注册表缺失那一项）。
+    assert mount.main(["--check", "--host", "expert"]) == 2
+    assert not mount.MARKET_MANIFEST.exists()
+
+    # apply 一条命令完成文件投影 + 注册。
+    assert mount.main(["--apply", "--host", "expert"]) == 0
+    assert mount.main(["--check", "--host", "expert"]) == 0
+
+    data = json.loads(mount.MARKET_MANIFEST.read_text(encoding="utf-8"))
+    entry = next(p for p in data["plugins"] if p["name"] == "callwarden-alm")
+    assert entry["source"] == "./plugins/callwarden-alm"
+    assert entry["version"] == mount.expert_version()
+    assert entry["description"]
+
+
+def test_check_fails_when_registry_missing_but_files_present(tmp_path, monkeypatch):
+    """文件投影 OK 但注册表被删 -> 必须报漂移，不能再给假 OK。"""
+    _isolate(tmp_path, monkeypatch)
+    assert mount.main(["--apply", "--host", "expert"]) == 0
+
+    mount.MARKET_MANIFEST.unlink()
+    assert mount.main(["--check", "--host", "expert"]) == 2
+    problems = mount.marketplace_diff()
+    assert any("缺失注册表" in p for p in problems)
+
+    # apply 能补回注册表。
+    assert mount.main(["--apply", "--host", "expert"]) == 0
+    assert mount.marketplace_diff() == []
+
+
+def test_apply_preserves_other_experts_and_repairs_drift(tmp_path, monkeypatch):
+    """注册表里别人的条目不能被覆盖；本包字段被改要报并修复。"""
+    _isolate(tmp_path, monkeypatch)
+    assert mount.main(["--apply", "--host", "expert"]) == 0
+
+    data = json.loads(mount.MARKET_MANIFEST.read_text(encoding="utf-8"))
+    data["plugins"].append({"name": "other-expert", "source": "./plugins/other-expert", "version": "2.0"})
+    mount.MARKET_MANIFEST.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    assert mount.main(["--check", "--host", "expert"]) == 0
+    assert mount.main(["--apply", "--host", "expert"]) == 0
+    after = json.loads(mount.MARKET_MANIFEST.read_text(encoding="utf-8"))
+    names = [p["name"] for p in after["plugins"]]
+    assert "callwarden-alm" in names and "other-expert" in names
+
+    # 篡改本包版本 -> check 报不符，apply 修回。
+    after["plugins"][0]["version"] = "9.9.9"
+    mount.MARKET_MANIFEST.write_text(json.dumps(after, ensure_ascii=False, indent=2), encoding="utf-8")
+    assert mount.main(["--check", "--host", "expert"]) == 2
+    assert any("version" in p for p in mount.marketplace_diff())
+    assert mount.main(["--apply", "--host", "expert"]) == 0
+    assert mount.marketplace_diff() == []
+
+
+def test_orphaned_marker_is_ignored(tmp_path, monkeypatch):
+    """宿主的 .orphaned_at 是运行时标记，不应造成假漂移。"""
+    _isolate(tmp_path, monkeypatch)
+    assert mount.main(["--apply", "--host", "expert"]) == 0
+
+    cache = mount.WB_CACHE / "callwarden-alm" / mount.expert_version()
+    (cache / ".orphaned_at").write_text("1796002965763", encoding="utf-8")
+    assert mount.main(["--check", "--host", "expert"]) == 0
+    # apply 也不应删除宿主标记。
+    assert mount.main(["--apply", "--host", "expert"]) == 0
+    assert (cache / ".orphaned_at").is_file()

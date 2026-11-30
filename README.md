@@ -53,8 +53,14 @@ cw-alm/
 | Claude Code | `~/.claude/skills/<pkg>/` | `powershell -File skills/<pkg>/install.ps1` |
 | Trae CN | `~/.trae-cn/skills/<pkg>/`（标记文件存在才装） | `python tools/mount.py --apply --host trae` / `powershell -File skills/<pkg>/install.ps1` |
 
-WorkBuddy 原生挂载同步市场目录和版本化 `cache/`。新会话从缓存副本加载专家包。
+WorkBuddy 原生挂载同步市场目录和版本化 `cache/`，并自动把专家登记到
+`my-experts/.codebuddy-plugin/marketplace.json`。新会话从缓存副本加载专家包。
 `mount.py` 已按 `plugin.json` 的 version 自动算出 cache 目录名。
+
+> **注册是专家中心可见的前提**：只投影文件而不写 `marketplace.json`，包在磁盘上
+> 但「我的专家」里看不到（宿主会标 `.orphaned_at`）。`--apply --host expert` 已包含
+> 注册步骤；`--check --host expert` 也会校验注册条目，未登记时报漂移而非假 OK。
+> 注册采用幂等合并，不会覆盖 `marketplace.json` 中其他专家的条目。
 
 > `--host` 的取值表示「装哪一类目标」，不是「装到哪个产品」：`skills` 与 `expert`
 > 都写进 `~/.workbuddy/`，只是产物类型不同（技能包 / 专家团）；`codex`、`codex-expert`、
