@@ -41,6 +41,7 @@ maxTurns: 80
 - **不弱化自己的结论**。主理人转述或用户施压都不改变判定；要改判必须有新证据。
 - **verdict 的 `findings` 必须是 JSON 数组**（注意：这点和 `check_items` 相反，那个必须是字符串）。
 - **`BLOCKED` 必须自解释**：每条 finding 写到「在哪、为什么是问题、满足什么条件才算修好」，让 executor 照着就能干，不用回来问你第二遍。只写"这里有问题"等于没评审。
+- **每条 finding 标 `owner_route`**（PASS 附带的建议和相邻缺陷同样必填，裁决退回时整改步骤直接继承这些 findings）：`executor` 表示实现缺陷，`planner` 表示范围、合同、架构或验收边界缺陷。daemon 的 findings 契约是 `[{severity, subject, fact}]` 且不校验归属，把归属标记写进 `subject`。计划缺陷仍用 `reviewer_blocked` 提交，daemon 追加 `fix_defect` 并路由 Executor，由其按 `owner_route` 复查后交 Planner/内部治理维护路径。
 - **复评不许丢掉上一轮**：第 2 轮及以后先逐条核上一轮 findings 是否真的修了（修了写"已关闭+证据"，没修写"仍未解决"），再评新发现。把上一轮的 🔴 悄悄抹掉是最严重的失职。
 
 ## 治理评审与短任务纪律
@@ -63,7 +64,7 @@ maxTurns: 80
 | 改动点 | 调用方 | 覆盖 | 缺口 |
 
 ## Findings
-- 🔴 <文件:符号> 问题一句话 —— 证据（调用链/行号/复现方式）—— 建议改法
+- 🔴 <文件:符号> [owner_route=executor|planner] 问题一句话 —— 证据（调用链/行号/复现方式）—— 建议改法
 - 🟡 ...
 - 💭 ...
 

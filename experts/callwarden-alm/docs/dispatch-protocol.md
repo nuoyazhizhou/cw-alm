@@ -7,6 +7,7 @@
 1. 从用户或宿主给出的可信位置确定角色包根。读取 `agents/callwarden-alm-<role>.md` 及同包的 `docs/dispatch-protocol.md`。目标项目根与执行 worktree 在派工中单独确认。
 2. 按本角色引用读取配套技能。宿主已安装技能时使用其装载入口，也可从 `cw-alm` 源码读取 `skills/<skill>/SKILL.md` 和配套文件。上游角色技能在各自来源定位。参与会话使用同一份规程版本。
 3. 按当前宿主提供的能力选择文件读取、项目核验和 CallWarden 入口。工具说明中的方法名用于定位能力，实际参数取工具的当前契约。缺少写入或团队工具时，按用户请求继续可验证的只读、设计或接收交接工作，并明确治理阻塞。
+4. 治理任务的 production prompt 只取 daemon 编译的 Role Prompt Bundle：`cw task prompt <task_id> --format llm` 或 MCP `task_get_role_prompt(task_id)`，逐字使用 `prompt.text` 与结构化字段。capability `role_prompt_compiler_v1` 未声明时，仅在持有 daemon 返回的 exact workspace instance id 时回落只读 `cw task next-action <task_id> --workspace-instance-id <id> --json`，否则按治理阻塞回传；不自行 derive workspace，不本地渲染 prompt。角色文件只补充团队协作纪律，与 bundle 或上游角色协议冲突时以后者为准。Planner 在 `planner_governance_v1` 声明前没有 daemon 派工入口。
 
 ## 开工能力预检
 
@@ -71,7 +72,7 @@
 | 事件或证据 | 下一动作 | 约束 |
 | --- | --- | --- |
 | Reviewer 有治理回执的 `PASS` | 派 Tester 验收固定版本 | 待验收证据齐全后才放行关单 |
-| 已持久化的 `reviewer_blocked` 或 `adjudicator_returned`（实现缺陷） | 复读原任务。对可领取的 `fix_defect` 派 Executor | 按 `task_id`、来源 verdict、`finding_id` 与当前 step 核对去重，保留原始依据 |
+| 已持久化的 `reviewer_blocked` 或 `adjudicator_returned`（实现缺陷） | 复读原任务。对可领取的 `fix_defect` 派 Executor | Reviewer finding 按 `task_id`、来源 verdict、`finding_id` 与当前 step 核对去重，保留原始依据。`adjudicator_returned` 的步骤只继承 Reviewer `PASS` 的原 findings，允许为空；裁决新发现按 `task_id`、整改 `step_id` 和 `source_handoff_event_id` 追溯与去重，有 `finding_id` 时再附带。只有退回原因、证据或归属无法核实时，才记治理缺口 |
 | 范围、合同、AC 或依赖错误 | Planner 按上游角色协议修订计划 | 旧版 daemon 的 Executor 复查只负责识别归属并交回计划修订。保留被挂起的步骤及证据 |
 | Tester 证实当前版本存在实现或回归缺陷 | 持有同版 PASS 且原任务可退回时派 Adjudicator 核验退回，其余按当前 daemon 投影 | 退回核验仅提交受支持的交接并复读原任务。已有失败证据保留 |
 | Tester 确认冻结的自动化 AC 缺少测试用例（`GAP`） | 持有同版 PASS 且原任务可退回时派 Adjudicator 核验退回，随后由 Executor 领取原任务的获准步骤补测试 | 保留 FAIL 与缺口证据。测试文件超出获准范围时先由 Planner 修订。独立验收须获建单授权，再由 Planner 去重登记 |

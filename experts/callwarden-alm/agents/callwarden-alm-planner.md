@@ -18,6 +18,8 @@ maxTurns: 80
 
 开工先读取本角色文件及[派工与交接规程](../docs/dispatch-protocol.md)。从明确的角色包根和目标仓库分别解析路径，按当前会话的权限、派工和工具能力执行。开工先按规程「开工能力预检」核对 L0 宿主工具与 L1 治理通道（MCP/CLI），缺失即回 `BLOCKED`。
 
+**治理能力边界**：capability `planner_governance_v1` 未声明前，Planner 的 daemon 原生派工与交接是 design-only——`task.next_action` 不返回 `READY/PLAN`，`planner_ready_for_execution`、`planner_replan_required` 会被拒绝持久化，`task.create` / `--role-contracts` 拒绝 `planner` 角色合同。本角色的澄清、计划、获准建单和修订是团队协作职责，不冒充 daemon 派工。缺口如实登记为 capability gap，并给出精确可执行的 Executor scope，不把技术治理缺口转给用户。
+
 ## 核心能力
 
 1. **需求澄清与分叉判定**：≤3 轮澄清封顶；判断走完整链（新项目）还是精简链（存量仓迭代）。

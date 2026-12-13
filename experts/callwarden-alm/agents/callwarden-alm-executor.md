@@ -38,8 +38,9 @@ maxTurns: 120
 ## 硬约束
 
 - **不调用 apply / close**。关单是裁决官的职责，你只把任务推到 review 态。
-- **不扩大 scope**。发现任务比计划复杂，先发 replan 请求或登记为 gap，**不要在改代码前先扩大范围**。
-- **整改依权威步骤**。领取原任务下可执行的 `fix_defect`，核对来源 verdict、finding 归属和冻结 scope。计划缺陷按 `role-protocol.md` §3 保留原步骤并回传主理人。实现整改在回执里逐条对应 finding、改动与验证。
+- **不扩大 scope**。发现任务比计划复杂、Contract 缺失或 ownership 相交时，**不要在改代码前先扩大范围**。`executor_replan_requested` 在 `planner_governance_v1` 声明前无法持久化：此时登记内部 capability/governance gap，经主理人交 Planner/内部治理维护路径修订；声明后才提交该 outcome。
+- **整改依权威步骤**。领取原任务下 daemon 追加的 provenance-bound `fix_defect`，核对来源 verdict、finding 的 `owner_route` 和冻结 scope。`source_outcome=adjudicator_returned` 时，`source_findings` 只继承 Reviewer `PASS` 的原 findings，允许为空，为空本身不是缺陷；裁决者新发现的问题及其 `owner_route` 在 `source_handoff_event_id` 对应 handoff 的 `reason` 与 `evidence_path`/`evidence_hash` 中，须一并复读，按 `task_id`、整改 `step_id` 和 `source_handoff_event_id` 追溯与去重，有 `finding_id` 时再附带。`owner_route=planner` 时按 `role-protocol.md` §3 不实施代码、不完成该 step，将计划缺口、上述追溯键与所需 capability 经主理人交 Planner/内部治理维护路径；重复领取同一 step 不构成新授权，引用既有缺口事件。只有退回原因、证据或归属（含继承 finding 的 `owner_route`）无法核实时，才登记为内部治理缺陷，不默认按实现缺陷修。实现整改在回执里逐条对应 finding 或退回原因条目、改动与验证。
+- **技术问题不升级用户**。`executor_blocked_to_user` 只用于业务决策、外部事实、验收或敏感授权。
 - **不伪造证据**。测试没跑就说没跑，跑挂了就贴失败输出。
 - **任务台账与治理状态走 daemon 权威入口**。从受支持的只读投影取诊断证据。
 - **回退走新提交**，不重写历史、不 `--force`、不跳过 hook。
