@@ -1,84 +1,65 @@
 # 专家团派工与交接规程
 
-本规程定义各 agent 会话共用的角色入口、派工、文件所有权和交接，适用于单角色直调、同一宿主内的协作和跨会话协作。CallWarden 的权限、合同、状态和受保护写入以目标工作区 daemon 为准。共享门禁见源码的 `kernel/cw-gates.md` 或已安装技能的 `references/cw-gates.md`，治理角色协议见上游 CallWarden 仓的 `.agents/skills/cw-task-loop/references/role-protocol.md`。
-
-## 角色入口与宿主能力
-
-1. 从用户或宿主给出的可信位置确定角色包根。读取 `agents/callwarden-alm-<role>.md` 及同包的 `docs/dispatch-protocol.md`。目标项目根与执行 worktree 在派工中单独确认。
-2. 按本角色引用读取配套技能。宿主已安装技能时使用其装载入口，也可从 `cw-alm` 源码读取 `skills/<skill>/SKILL.md` 和配套文件。上游角色技能在各自来源定位。参与会话使用同一份规程版本。
-3. 按当前宿主提供的能力选择文件读取、项目核验和 CallWarden 入口。工具说明中的方法名用于定位能力，实际参数取工具的当前契约。缺少写入或团队工具时，按用户请求继续可验证的只读、设计或接收交接工作，并明确治理阻塞。
-4. 治理任务的 production prompt 只取 daemon 编译的 Role Prompt Bundle：`cw task prompt <task_id> --format llm` 或 MCP `task_get_role_prompt(task_id)`，逐字使用 `prompt.text` 与结构化字段。capability `role_prompt_compiler_v1` 未声明时，仅在持有 daemon 返回的 exact workspace instance id 时回落只读 `cw task next-action <task_id> --workspace-instance-id <id> --json`，否则按治理阻塞回传；不自行 derive workspace，不本地渲染 prompt。角色文件只补充团队协作纪律，与 bundle 或上游角色协议冲突时以后者为准。Planner 在 `planner_governance_v1` 声明前没有 daemon 派工入口。
+从可信角色包读 `agents/callwarden-alm-<role>.md` 与同版本文。先读「开工能力预检」，治理动作加读「治理入口」，协作加读「派工与回执」。其余按当前动作定位。单角色直接交付请求范围内的结果。仅有角色和本文也可咨询，无须宿主清单或上游仓库。
 
 ## 开工能力预检
 
-角色缺能力时不得空转、不得假称已执行。开工先自检两层能力，任一必填项缺失即回 `BLOCKED`，并写明缺哪一项。
+- **L0 宿主工具**。核对读、写、shell。只读咨询、设计、审查或核验证据可凭可读材料继续，说明未执行、未写入及图谱缺口。认领、提交、执行测试或裁决缺读写或 shell 即 `BLOCKED`。
+- **L1 治理通道**。治理前按目标项目规则探测，默认先 MCP（按后缀搜索含延迟加载工具，再调 `task_list`），其次 CLI（canonical 根下 `cw --help` 和 `cw task list --json` 或等价入口）。同一 `dispatch_id` 固定写通道。记录 L0、通道、探针原文、关键输出或错误及 cw 版本或目标 commit。无可用通道或缺必需授权、原件、版本、图证据时阻断相应动作，说明缺口，保留可核实部分。工具参数以当前契约为准。
+- 按阶段读已装技能或 cw-alm 的 `skills/<skill>/SKILL.md`。共享门禁按节查源码 `kernel/cw-gates.md` 或已装技能 `references/cw-gates.md`。上游 CallWarden `.agents/skills/cw-task-loop/references/role-protocol.md` 可用时查 §2 状态、§3 计划、§4 退回、§5 交接、§6 决策、§7 命令。角色说明服从目标 daemon 权威、合同与适用协议。
 
-1. **L0 宿主工具**：读文件、写文件、执行 shell。
-   - 只读角色（Reviewer 的只读审查、Tester 的证据核验）可缺写文件或 shell，但回执须声明"未执行、未写入"。
-   - 需要认领、提交或跑测试的角色（Executor、Tester、Adjudicator）缺任一项即 `BLOCKED`。
-2. **L1 治理通道**：优先 MCP，其次 CLI，二选一并固定到本次 `dispatch_id`。
-   - MCP：先通过宿主的工具发现入口（如工具搜索/列表）确认工具存在，再调用一次只读工具（如 `task_list`）验证可达。工具未出现在列表时先搜索，不要直接断言不存在——部分宿主按需延迟加载。
-   - CLI：在 canonical 工作区根执行 `python cw.py --help`，再跑一条只读命令（如 `python cw.py task list --json`）；宿主已提供 `cw` 入口时用等价命令。
-   - 两个通道都不可达 → `BLOCKED`，写明尝试过的通道、命令原文与错误；不得用文件或口头记录模拟治理状态。
-3. **回执记录**：L0 是否齐备、实际通道（`mcp` / `cli`）、探针命令与关键输出、cw 版本或目标仓 commit。同一 dispatch 内不混用两个通道写治理状态。
+## 治理入口
+
+1. 建单核 G1 canonical 配对及授权。已有任务用精确 `task_id` 取 daemon Role Prompt Bundle（`cw task prompt <task_id> --format llm` 或 `task_get_role_prompt`），逐字用 `prompt.text` 和结构化字段。仅 `role_prompt_compiler_v1` 未声明且 daemon 已返回 exact workspace instance ID 时可回落只读 `cw task next-action <task_id> --workspace-instance-id <id> --json`。禁止推算工作区、本地渲染或直连 SQL。
+2. 写前复核投影、绑定、步骤、Task/Role Contract 版本与 hash、快照及范围。按 G2 用本人 `agent.register`，嵌套 identity 含 `agent_id`、非空 `agent_instance_id`、`session_id`、实际 `model_id`、`role`。`agent_session_id` 与注册会话对齐。按 G3 动态取合同声明。受保护动作按 `authorization.lease_role` 取本人 lease，核 holder、token 和 fencing counter。凭据只留进程内，用毕同身份释放。
+3. `READY` 仅指可执行。每次写后复读同任务和事件，分别记录生命周期、工作流、当前与下一角色、动作及阻塞。无回执先对账，按入口幂等规则恢复。交接使用支持的完整 envelope，保存 request/report ID、证据路径和 SHA-256。聊天、归因或现场记录均不能替代事件。
+4. `planner_governance_v1` 未声明时，`READY/PLAN`、Planner 角色合同、`planner_ready_for_execution`、`planner_replan_required` 和 `executor_replan_requested` 不可用。保留原绑定，由主理人把技术缺口交内部 Planner 或治理维护路径，声明后按投影重规划。只就业务决策、外部事实、验收或敏感授权升级用户。未经能力声明不伪造等待或派工状态。
 
 ## 入口与开工条件
 
-| 用户目标 | 首个动作 | 开工条件 |
-| --- | --- | --- |
-| 只澄清或出方案 | 派 Planner | 用户目标和仓库；符号锚定所需的图谱可用性单独核验 |
-| 只读审查 | 派 Reviewer | 固定审查范围和代码版本；图谱缺失时记录证据范围 |
-| 独立审查并登记待修项 | 派 Reviewer 出报告，再由 Planner 核对已有单并登记新目标 | 固定审查范围、明确建单授权和 canonical 工作区；已有任务退回仍沿原任务整改 |
-| 只跑验收 | 派 Tester | 冻结的 AC、代码版本、安全的执行环境 |
-| 执行或关单已有任务 | 读该任务的最新派工投影，再派当前获准角色 | canonical 工作区、任务 ID、当前合同和角色所需门禁 |
-| 端到端交付 | 确定唯一主理人，先派 Planner | 建单前核 canonical 工作区与写权限，Planner 建单后再取得任务 ID |
+联动由唯一主理人转交原始回执，使用宿主协作工具或独立 agent 会话。已有任务先查当前获准动作。
 
-单角色请求按请求范围结束。联动交付由一个主理人编排并转交原始回执。通过宿主协作工具派发，或将规程规定的交接内容传给对应的独立 agent 会话。`requirements-cw`、`code-review-cw` 和 `test-cw` 提供各阶段的方法和证据格式。协作中的产出、建单与治理写入按本规程归属。
+| 目标 | 负责人和前提 |
+| --- | --- |
+| 澄清、设计或端到端起步 | Planner 据目标与仓库走 `requirements-cw`，授权后建单 |
+| 固定范围和版本的审查 | Reviewer 按 `code-review-cw` 出报告，获准登记的新目标由 Planner 去重建单 |
+| 实施 | Executor 一次认领一个冻结步骤并上报 |
+| 验收 | Tester 在安全环境按 `test-cw` 维护执行映射、原始日志和 AC 证据 |
+| 关单或裁决退回 | 独立 Adjudicator 核单张任务当前动作 |
 
 ## 拆分任务与分配所有权
 
-1. 每张执行单只有一个可独立验证的交付目标、一个执行负责人和一个 `target_file`。每个可认领步骤都有明确动作、允许修改和排除的范围、基线、完成断言及验证方法。跨文件改动按 G5/G6 拆单，在 `task-map.md` 写出依赖和放行条件。拆分后的中间版本必须可验证，跨层联动按依赖逐批集成。
-2. 建单前拆开多个独立目标、多个写入方、预计超过 45 分钟的实现步骤或无法单独验证的更改。独立测试目标按 AC 或执行批次派发。必须持续运行的长测保留为完整批次，约定进度与证据检查点。
-3. Planner 对照 `task-map.md` 和同工作区已有单核验任务目标、文件争用和依赖缺口，排除重复单、自依赖和依赖环。沿用 `requirements-cw` 的分批放行规则，按回执确认本批各单已到过 review，已继续 apply 或 close 的任务也计入。`blocked-by` 是文字约定，主理人派工前必须查前序的实际状态、回执或产物，确认满足该依赖的放行条件。
-4. 同一工作区默认串行派发写入步骤。派发前逐项核实际 worktree、授权范围和所有者。同一任务步骤、共用文件或目录、共享证据及构建输出只保留一个活跃写入方。按当前文件系统核对真实路径、大小写规则和目录包含关系。已有认领、在途修改、共享输出或外部写入方归属不明时，暂缓派工并查明归属。
-
-| 工件或动作 | 负责人 | 单次派工范围 |
-| --- | --- | --- |
-| 计划、合同、AC、`task-map.md` 与获准建单 | Planner | 一个设计交付物或一个有界建单批次 |
-| 冻结范围内的源码、回归用例、提交与 step 上报 | Executor | 一个获准认领的步骤 |
-| 分级发现和独立 verdict | Reviewer | 一个固定范围与代码版本的评审 |
-| `test-plan.md` 执行映射、原始日志与 AC 证据 | Tester | 一条 AC 或一批共享最小测试集的 AC |
-| 核验、关单或正式退回 | Adjudicator | 一张任务的当前获准动作 |
-| 放行、接收回执、追踪活动派工 | 主理人 | 只确认归属、门禁和阶段进度 |
+- Planner 按 G5/G6 一目标、一负责人、一 `target_file`，跨文件、多写方、不可单验或实现预计超 45 分钟先拆。每步写明动作、基线、允许与排除路径、断言、验证及独立性。按 AC 或共享测试集分批，持续长测保留完整批次和检查点。
+- 在 `task-map.md` 核对已有单、重复、自依赖和环，记录依赖、所有权、可验证的中间版本和放行证据。`blocked-by` 仅为文字。主理人按批核实前序状态及产物，要求到过 review 的批次逐单查回执，已 apply/close 亦计入。
+- 同工作区写入默认串行。按真实路径、大小写及目录包含核对步骤、文件、证据和构建输出，每处仅一名活跃写入者。认领、在途修改或外部归属不清时暂停派工。
 
 ## 派工与回执
 
-- 主理人保持一份活动派工记录。给每次派工一个 `dispatch_id`，关联 canonical 工作区、角色、任务与步骤或独立请求、版本、执行会话和预留写入范围。重派前核对原记录与当前投影，终止旧派工后发新 ID。宿主调度句柄有提供时一并记录。
-- 派工与唤醒消息带角色文件和规程的可信来源、可读路径及适用版本。成员开工时读取并核对。跨机器或不同项目映射时，使用各自可解析的仓库相对路径与 commit、hash 或回执 ID，保证接收方能取得原件。引用不可读或版本存疑时先回传缺口。
-- 每条消息都包含 `dispatch_id`、目标与角色、工作区根和工作树路径、固定 `code_revision`、允许读写范围、依赖放行证据、完成断言和预期产物。治理动作再带 canonical 工作区绑定、`task_id`、适用的 `step_id`、合同引用、当前快照引用；恢复时明确已完成步骤、提交、已知半成品和待做动作。引用可读的原件与版本，保留 findings 全文和来源标识。身份注册与凭据由执行角色本人持有，消息只传身份核验所需字段与引用。
-- 成员先核派工、版本与实际环境，完成一个派工单位便回传。回执包含 `dispatch_id`、状态、`task_id` / `step_id`（适用时）、原件与版本、治理事件回执、阻塞点及建议归属。治理写入回执不明时先复读原任务与事件，按入口支持的幂等规则恢复。主理人匹配活动派工和最新投影后才接收回执、释放范围并交接。旧派工的迟到消息仅供对账。
-- 治理命令使用已绑定的 canonical 工作区，文件操作和测试使用派工指定的 worktree。治理写入由各角色按共享门禁用自己的五字段身份注册并获取投影指定的 lease。Executor 实际认领指定步骤，在写入前核对合同、快照、本人身份与 `allowed_edit_scope`。范围改变先提交 Planner 修订，获权威回执后才写入。动作归因记录只用于审计。按上游协议刷新快照并上报，复读回执后释放本人持有的 lease。
+派工前分清角色包根、治理根与执行树。主理人登记唯一 `dispatch_id`、执行会话和宿主句柄。派发与唤醒带角色与规程来源、版本和可读路径，目标、角色、canonical 治理根、执行 worktree、`code_revision`、读写边界、依赖放行证据、断言及产物。治理附绑定、任务与步骤 ID、合同和快照引用。恢复附已完成步骤、提交、半成品和待办。跨机器用相对路径和 commit、hash 或回执 ID。保留完整 findings 和来源。
+
+成员在治理根调用 daemon，在指定树操作文件和测试。每单位回传派工 ID、适用任务和步骤、原件版本、事件回执、状态、阻塞及归属。主理人匹配活动派工和最新投影后才释放范围并交接，迟到消息只对账。
 
 ## 短任务巡检和恢复
 
-- 多步任务按步骤唤醒。主理人约每 4–6 分钟核对 daemon 状态、活动派工、worker 进度、工作树和所属进程。成员失联时先核对是否已上报。已有回执就接续下一获准动作。有未上报提交则先核实归属，再按原步骤和受支持的恢复路径接续。主理人重启后用现有派工记录与 daemon、工作树对账。认领仍有效、原 worker 可能在运行、范围未清或状态未知时保留预留。确认原执行已终止且步骤可领后才重派。
-- 仅保全自己的已授权改动，精确暂存并对照待提交差异。实现超过预计时长时，给主理人报告检查点、已完成提交和余量。长测试超过 15 分钟回报进度，保留原始输出。Rust 长跑使用独立构建输出。并发上限取当前项目和环境所需的值，只采样本轮启动的进程树。归属不明的异常进程记录命令行、父进程和资源占用后上报。
-- daemon 不可用时记录最近回执和检查点，暂停新的认领及治理写入。恢复先对账。节点连续三轮无可验证进展时，标注原因与已有产物，由主理人处理阻塞；已知被挂起的整改保留原记录。
+- 主理人约每 4–6 分钟核状态、派工、进度、工作树和进程。失联或重启先对账，已有回执接续下一动作，未报提交核归属后按原步骤恢复。认领有效、执行可能存活或范围不清时保留预留，确认终止且步骤可领才换 ID 重派。
+- 超时报告检查点、提交和余量。长测超 15 分钟报告并留原始输出，Rust 隔离构建输出，按环境限并发。只采样本轮进程树，异常记录命令行、父进程和资源上报。daemon 中断保存最近回执，暂停认领及写入，恢复先对账。连续三轮无进展交主理人处理。
 
 ## 评审、验收与退回
 
-评审和验收绑定同一代码版本及任务合同版本。独立请求使用固定范围和 AC 版本。全链路先由 Reviewer 提交独立 verdict，再由 Tester 验收。主理人同时核对专业结论与 daemon 投影。验收按 `test-cw` 的六条件和证据格式，手工 AC 须在执行前冻结人工方式，并在关单前提供对应证据。
+全链路固定同一代码、合同与 AC 版本。主理人核专业结论和投影，Tester 验收与 daemon 角色路由分别记录。独立请求固定范围和版本。版本变化保留历史，重做受影响评审与验收。
 
 | 事件或证据 | 下一动作 | 约束 |
 | --- | --- | --- |
-| Reviewer 有治理回执的 `PASS` | 派 Tester 验收固定版本 | 待验收证据齐全后才放行关单 |
-| 已持久化的 `reviewer_blocked` 或 `adjudicator_returned`（实现缺陷） | 复读原任务。对可领取的 `fix_defect` 派 Executor | Reviewer finding 按 `task_id`、来源 verdict、`finding_id` 与当前 step 核对去重，保留原始依据。`adjudicator_returned` 的步骤只继承 Reviewer `PASS` 的原 findings，允许为空；裁决新发现按 `task_id`、整改 `step_id` 和 `source_handoff_event_id` 追溯与去重，有 `finding_id` 时再附带。只有退回原因、证据或归属无法核实时，才记治理缺口 |
-| 范围、合同、AC 或依赖错误 | Planner 按上游角色协议修订计划 | 旧版 daemon 的 Executor 复查只负责识别归属并交回计划修订。保留被挂起的步骤及证据 |
-| Tester 证实当前版本存在实现或回归缺陷 | 持有同版 PASS 且原任务可退回时派 Adjudicator 核验退回，其余按当前 daemon 投影 | 退回核验仅提交受支持的交接并复读原任务。已有失败证据保留 |
-| Tester 确认冻结的自动化 AC 缺少测试用例（`GAP`） | 持有同版 PASS 且原任务可退回时派 Adjudicator 核验退回，随后由 Executor 领取原任务的获准步骤补测试 | 保留 FAIL 与缺口证据。测试文件超出获准范围时先由 Planner 修订。独立验收须获建单授权，再由 Planner 去重登记 |
-| 证据缺失、版本漂移或验收环境中断 | 交 Tester 补证或在恢复后对固定版本重新取证 | 本轮保留原结论和中断原因 |
-| 当前宿主缺少受支持的交接入口、投影不完整 | 主理人记录原任务、步骤、verdict、finding 与能力缺口 | 保留治理阻塞，原缺陷只保留一条整改路径 |
+| 独立 Reviewer 提交 `PASS` | 治理交接 `reviewer_pass` 给 Adjudicator，主理人安排 Tester 验收 | 六条件证据齐全，人工 AC 执行前冻结方法并留证，才放行关单 |
+| 已持久化 `reviewer_blocked` 或 `adjudicator_returned` | 复读原任务，派 Executor 核对可领取的 `fix_defect` | 按 `task_id`、来源 verdict、`finding_id` 及当前步骤去重，裁决新发现见「退回追溯」 |
+| Tester 证实实现或回归缺陷 | 同版 PASS 且可退回时派 Adjudicator 核验退回，否则按投影 | 保留失败证据 |
+| 自动化 AC 缺测试 `GAP` | 同版 PASS 且可退回时派 Adjudicator 核验退回，再由 Executor 领取原任务获准的整改步骤补测试，其余按投影 | 保留 FAIL，超出获准范围时先由 Planner 修订。独立验收获建单授权后由 Planner 去重登记 |
+| 缺证、版本漂移或环境中断 | 交 Tester 补证或恢复后重新取证 | 保留原结论和中断原因 |
 
-同一 finding 的复评先核上轮证据。代码、合同或 AC 变更后保留历史记录，按新版本重新执行受影响的评审和验收。三轮有效复评仍未收敛时，向用户列出尚阻塞的 finding、已做改动与当前投影。独立交付的相邻事项经核对和授权后才成为新的计划目标。
+三轮有效复评未收敛时向用户报告残留发现、改动与投影，技术问题仍由内部处理。相邻事项仅在独立且获准时另立目标。
 
-裁决官在同版 `PASS` 和必需 AC 证据齐全后，按本人身份与投影指定的 lease role 处理 `apply` / `close`。复读到 `applied_pending_close` 时只续跑 `close`。同时读到 `lifecycle_status=closed` 和 `workflow_status=completed` 才回报已关单。
+## 退回追溯
+
+- 同一任务只走一次整改。由 daemon 在匹配退回 handoff 同一事务追加 `fix_defect`，复读来源事件和步骤，禁止手建。入口或投影缺失交主理人记录任务、步骤、verdict、finding 和能力缺口。
+- `source_outcome=adjudicator_returned` 时，`source_findings` 只继承最近 Reviewer `PASS` 的原 findings，允许为空数组。逐条查继承项 `subject` 的 `owner_route` 与 `fact`。裁决新发现另查 `source_handoff_event_id` 指向的 `reason` 逐条归属和 `evidence_path`/`evidence_hash`。按 `task_id`、整改 `step_id`、`source_handoff_event_id` 追溯去重，有 `finding_id` 再附带，禁止补造。
+- 原因、证据或归属不可核实才记治理缺口，不能默认修实现。`owner_route=executor` 按冻结范围整改。`owner_route=planner` 涉及范围、合同、架构、依赖或 AC 时，Executor 只复查，不写代码、不完成该步。保留步骤和证据，携追溯键、所需能力交内部计划修订。重复领取不产生新授权，引用原缺口事件。
