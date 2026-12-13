@@ -60,6 +60,6 @@
 
 ## 退回追溯
 
-- 同一任务只走一次整改。由 daemon 在匹配退回 handoff 同一事务追加 `fix_defect`，复读来源事件和步骤，禁止手建。入口或投影缺失交主理人记录任务、步骤、verdict、finding 和能力缺口。
+- 同一 `task_id` 内按 `source_verdict_id` 去重，每个来源 verdict 最多对应一个 `fix_defect`。重复收到同一退回时复读已有步骤，重试沿用原 `request_id`。后续复评产生新 verdict 并有效退回时，仍在原任务处理新一轮整改。由 daemon 在匹配退回 handoff 同一事务追加 `fix_defect`，复读来源事件和步骤，禁止手建。入口或投影缺失交主理人记录任务、步骤、verdict、finding 和能力缺口。
 - `source_outcome=adjudicator_returned` 时，`source_findings` 只继承最近 Reviewer `PASS` 的原 findings，允许为空数组。逐条查继承项 `subject` 的 `owner_route` 与 `fact`。裁决新发现另查 `source_handoff_event_id` 指向的 `reason` 逐条归属和 `evidence_path`/`evidence_hash`。按 `task_id`、整改 `step_id`、`source_handoff_event_id` 追溯去重，有 `finding_id` 再附带，禁止补造。
 - 原因、证据或归属不可核实才记治理缺口，不能默认修实现。`owner_route=executor` 按冻结范围整改。`owner_route=planner` 涉及范围、合同、架构、依赖或 AC 时，Executor 只复查，不写代码、不完成该步。保留步骤和证据，携追溯键、所需能力交内部计划修订。重复领取不产生新授权，引用原缺口事件。
