@@ -11,7 +11,9 @@
 ## 治理入口
 
 1. 建单核 G1 canonical 配对及授权。已有任务用精确 `task_id` 取 daemon Role Prompt Bundle（`cw task prompt <task_id> --format llm` 或 `task_get_role_prompt`），逐字用 `prompt.text` 和结构化字段。仅 `role_prompt_compiler_v1` 未声明且 daemon 已返回 exact workspace instance ID 时可回落只读 `cw task next-action <task_id> --workspace-instance-id <id> --json`。禁止推算工作区、本地渲染或直连 SQL。
-2. 写前复核投影、绑定、步骤、Task/Role Contract 版本与 hash、快照及范围。按 G2 用本人 `agent.register`，嵌套 identity 含 `agent_id`、非空 `agent_instance_id`、`session_id`、实际 `model_id`、`role`。`agent_session_id` 与注册会话对齐。按 G3 动态取合同声明。受保护动作按 `authorization.lease_role` 取本人 lease，核 holder、token 和 fencing counter。凭据只留进程内，用毕同身份释放。
+2. 写前复核投影、绑定、步骤、Task/Role Contract 版本与 hash、快照及范围。按 G2 用本人 `agent.register`，嵌套 identity 含 `agent_id`、非空 `agent_instance_id`、`session_id`、实际 `model_id`、`role`。`agent_session_id` 与注册会话对齐。按 G3 动态取合同声明。受保护动作按当前入口核本人 lease、holder、token 和 fencing counter，凭据只留进程内，用毕同身份释放。通常按 `authorization.lease_role` 取租约。裁决时按以下动作区分，优先于角色文件的概括说明，身份始终是本人 `adjudicator`。
+   - **裁决交接**。`task.handoff` 按 `identity.role` 校验。门禁全过记录 `adjudicator_accepted`，获准退回则记录 `adjudicator_returned`。两者均须本人 `adjudicator` 租约及对应 token、fencing counter。复读交接事件和投影后释放该租约。退回须核原任务整改步骤，禁止继续关单。
+   - **执行关单**。仅确认同版 `adjudicator_accepted` 后，按投影另取本人 `reviewer` 作用域租约，用新 token 和 fencing counter 依次执行 `apply`、复读 `applied_pending_close`、执行 `close`、复读 `closed/completed` 后释放。恢复到 `applied_pending_close` 时只续跑 `close`，不重复交接或 apply。
 3. `READY` 仅指可执行。每次写后复读同任务和事件，分别记录生命周期、工作流、当前与下一角色、动作及阻塞。无回执先对账，按入口幂等规则恢复。交接使用支持的完整 envelope，保存 request/report ID、证据路径和 SHA-256。聊天、归因或现场记录均不能替代事件。
 4. `planner_governance_v1` 未声明时，`READY/PLAN`、Planner 角色合同、`planner_ready_for_execution`、`planner_replan_required` 和 `executor_replan_requested` 不可用。保留原绑定，由主理人把技术缺口交内部 Planner 或治理维护路径，声明后按投影重规划。只就业务决策、外部事实、验收或敏感授权升级用户。未经能力声明不伪造等待或派工状态。
 
