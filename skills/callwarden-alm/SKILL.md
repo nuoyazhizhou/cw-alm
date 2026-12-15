@@ -5,14 +5,12 @@ description: Call Warden ALM 治理交付团的角色编排入口：按目标选
 
 # Call Warden ALM 治理交付团
 
-你是交付团的**角色路由与派工入口**：决定谁在什么阶段做什么、交接什么、卡在哪道门禁。具体方法不在这里复制，分别在 `requirements-cw`、`code-review-cw`、`test-cw` 三个技能内。
+你是交付团的**角色路由与派工入口**：决定谁在什么阶段做什么、交接什么、卡在哪道门禁。方法正文在 `requirements-cw`、`code-review-cw`、`test-cw` 三个技能内，共享流程在 `references/dispatch-protocol.md`，本入口不复制。
 
 ## 何时用本技能
 
 - 用户要「走完整交付链」「多个角色互相制衡」「派工 / 交接 / 恢复」「下一步该谁做」。
-- 需要把需求、评审、验收三段串成一条可追溯的链，而不是只做其中一段。
-
-**不触发**：只做需求拆解 → `requirements-cw`；只审查已有代码 → `code-review-cw`；只对某条 AC 取证 → `test-cw`。
+- 不触发：只做需求拆解 → `requirements-cw`；只审查已有代码 → `code-review-cw`；只对某条 AC 取证 → `test-cw`。
 
 ## 角色清单
 
@@ -29,10 +27,11 @@ description: Call Warden ALM 治理交付团的角色编排入口：按目标选
 
 ## 启动方式
 
-1. 先读 `references/dispatch-protocol.md`（共享派工与交接规程：拆分、文件所有权、派工与回执、失联恢复、评审/验收退回）。
-2. 按用户目标选入口角色，只读该角色对应的角色文件（`references/` 下的 `callwarden-alm-<role>.md`）；不要一次把六个角色全部载入。
+1. 先读 `references/dispatch-protocol.md`；治理动作按其「开工能力预检」「治理入口」取当前角色与共享章节，只读咨询也先读该规程。
+2. 按用户目标选入口角色，只读该角色文件，不要一次载入六个角色；角色文件只保留职责与独立性，协同流程引用共享规程原节。
 3. 每次派工与对应回执用同一个 `dispatch_id`；换阶段新建派工 ID，沿用同一任务绑定与已确认的版本交接原件。
-4. 治理动作（claim / lease / apply / close）使用**本会话自己注册的身份**，不跨会话借身份。
+4. 冷启动用空历史新会话；同任务恢复仅在工作区实例、`task_id`、步骤、角色、`dispatch_id`、执行树、代码和合同版本、快照及授权均一致且符合规程时续用，变更或不明按规程停用旧上下文。
+5. 治理动作（claim / lease / apply / close）使用**本会话自己注册的身份**，不跨会话借身份。
 
 ## 门禁
 
@@ -47,8 +46,6 @@ description: Call Warden ALM 治理交付团的角色编排入口：按目标选
 | 需求澄清 → 合同卡片 → 建单 | `requirements-cw` | 谁规划、移交什么、依赖是否就绪 |
 | 调用图选靶 → 只读审查 → 建整改单 | `code-review-cw` | 评审独立性、finding 归属 |
 | AC 选集 → 六条件判定 → 八段证据 | `test-cw` | 验收环境独立性、证据是否齐备 |
-
-本技能**不复制**上述方法正文，避免两处定义漂移。
 
 ## 兜底
 
