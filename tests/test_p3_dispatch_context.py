@@ -36,7 +36,7 @@ def test_cold_dispatch_reaches_independent_review_and_other_hosts(dispatch):
 
 
 def test_resume_requires_all_bindings_and_permission(dispatch):
-    _, lead, _, cases = dispatch
+    protocol, lead, _, cases = dispatch
     resume = cases["同任务恢复"]
     for field in ("工作区实例", "task_id", "步骤", "角色", "dispatch_id", "执行树",
                   "代码和合同版本", "快照及授权", "next_session", "must_be_new_session=false",
@@ -44,6 +44,26 @@ def test_resume_requires_all_bindings_and_permission(dispatch):
         assert field in resume
     assert "仅当" in resume and "才可续用原会话" in resume
     assert "原件版本、`next_session`、授权及独立性" in lead
+
+    worktree = protocol.split("### 单卡单候选工作树与回收", 1)[1].split("## ", 1)[0]
+    for field in ("一个候选工作树", "一个写入者", "绝对路径", "分支", "负责人", "基线", "回收人"):
+        assert field in worktree
+    assert "未登记不得创建或接管" in worktree
+    for token in ("code_revision", "内容 SHA", "漂移", "停办"):
+        assert token in worktree
+    assert "一次性副本或例外树" in worktree and "回收人" in worktree
+    for token in ("名额不足", "回执", "释放运行槽", "串行"):
+        assert token in worktree
+    assert "过期或已关单派工不重复执行" in worktree
+    for token in ("closed/completed", "在办租约", "已合入须去重", "禁止强删", "批量 prune",
+                  "误删主树", "已关单", "已集成", "已回收"):
+        assert token in worktree
+    template = worktree.split("交棒模板", 1)[1]
+    for field in ("canonical 治理根", "候选树绝对路径", "目标主分支", "派工号", "task_id",
+                  "step_id", "assignment_id", "合同", "code_revision", "run_revision",
+                  "证据目录", "读写边界", "本人身份", "下一棒", "下一动作"):
+        assert field in template
+    assert "C:\\" not in template and "C:/" not in template
 
 
 def test_changed_inputs_invalidate_resume(dispatch):
