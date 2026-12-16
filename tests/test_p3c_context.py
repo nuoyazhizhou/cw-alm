@@ -178,7 +178,7 @@ def test_managed_markers_and_projections_survive_slimming(tmp_path):
         assert f"`{role}`" in entry_text, role
 
 
-def test_trimmed_roles_keep_duties_and_defect_routing():
+def test_trimmed_roles_keep_duties_and_defect_routing(tmp_path):
     lead = role_text("team-lead")
     tester = role_text("tester")
     for token in (
@@ -211,3 +211,49 @@ def test_trimmed_roles_keep_duties_and_defect_routing():
         "test-cw",
     ):
         assert token in tester, token
+
+    # 角色职责一致：主理人登记/冻结/核验/回收唯一候选树，Tester 只读复用与例外登记。
+    for token in (
+        "单卡单候选工作树与回收",
+        "登记唯一候选树并冻结 SHA",
+        "仅 Executor 一个写入者",
+        "核候选树登记",
+        "只读复用候选树",
+        "核 `closed/completed`、无阻塞与在办租约",
+        "报告已关单/已集成/已回收",
+    ):
+        assert token in lead, token
+    for token in (
+        "只读复用已登记候选树",
+        "不新建 worktree、不切分支、不清理",
+        "一次性副本或例外树及回收人",
+        "HEAD=run_revision",
+        "`code_revision` 无漂移",
+        "版本不符即停办",
+        "不伪造干净环境",
+    ):
+        assert token in tester, token
+
+    # 预算：六角色各自上限与合计不回退。
+    total = 0
+    for role in ROLE_IDS:
+        raw = (PACKAGE / "agents" / f"callwarden-alm-{role}.md").read_bytes()
+        assert len(raw) <= ROLE_BUDGETS[role], (role, len(raw))
+        total += len(raw)
+    assert total <= 22000, total
+
+    # 投影可用：临时根生成 codex 投影计划，本卡改动的规程与角色文件字节一致。
+    codex_home = tmp_path / "codex"
+    codex_plan = mount.codex_expert_plan(codex_home)
+    bundle = codex_home / "skills/callwarden-alm/references/role-pack"
+    for relative in (
+        "README.md",
+        "docs/dispatch-protocol.md",
+        "docs/dispatch-flow.md",
+        "docs/runbook-short-task-mode.md",
+        "docs/workbuddy-adapter.md",
+    ):
+        assert codex_plan[bundle / relative] == (PACKAGE / relative).read_bytes(), relative
+    for role in ROLE_IDS:
+        relative = f"agents/callwarden-alm-{role}.md"
+        assert codex_plan[bundle / relative] == (PACKAGE / relative).read_bytes(), relative
