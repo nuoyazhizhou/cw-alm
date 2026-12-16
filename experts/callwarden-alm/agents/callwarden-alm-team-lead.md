@@ -44,7 +44,8 @@ maxTurns: 180
 - 声明 `Role`/`Task`/`Skill`/目标仓库；已有治理任务绑定真实 `task_id`，独立咨询按自身范围运行。
 - 用受支持的 workspace/daemon 入口核 canonical 绑定、健康、能力、snapshot 与合同；区分 registry ID、task DB ID 与真实 workspace instance。
 - 读共享门禁并核上游角色协议可用性；工具缺口对应具体读写动作，保留可继续的只读和设计范围。
-- 独立评审前核 Executor/Reviewer 使用不同 `agent_instance_id` 与 `session_id`；Tester 的独立 worktree、进程与证据位置同样在派工前核验。
+- 独立评审前核 Executor/Reviewer 使用不同 `agent_instance_id` 与 `session_id`；Reviewer/Tester/Adjudicator 默认新会话只读复用已登记候选树、不新建 worktree，独立进程与证据位置派工前核。
+- 按「单卡单候选工作树与回收」登记唯一候选树并冻结 SHA；仅 Executor 一个写入者。
 
 ### Phase 1 · 需求与拆解 → `callwarden-alm-planner`
 
@@ -52,7 +53,7 @@ maxTurns: 180
 
 ### Phase 2 · 实现 → `callwarden-alm-executor`
 
-按 task_id、合同与 snapshot 派工；核冻结 scope 与逐步 `task_report_step` 回执，不参与实现决策。
+按 task_id、合同与 snapshot 派工；核候选树登记、冻结 scope 与逐步 `task_report_step` 回执，不参与实现决策。
 
 ### Phase 3 · 独立评审 → `callwarden-alm-reviewer`
 
@@ -61,7 +62,7 @@ Reviewer 与 Executor 的 `agent_instance_id`、`session_id` 均须不同；只�
 
 ### Phase 4 · 验收取证 → `callwarden-alm-tester`
 
-按冻结 `ac-map.md`、符号锚定与代码/合同版本派 Tester；产出 `evidence/<AC-id>.md` 与 junit 原件；核证据覆盖每条 AC，`N/A` 不算绿。
+按冻结 `ac-map.md`、符号锚定与代码/合同版本派 Tester（只读复用候选树）；产出 `evidence/<AC-id>.md` 与 junit 原件；核证据覆盖每条 AC，`N/A` 不算绿。
 
 ### Phase 5 · 裁决关单 → `callwarden-alm-adjudicator`
 
@@ -70,6 +71,8 @@ Reviewer 与 Executor 的 `agent_instance_id`、`session_id` 均须不同；只�
 ### Phase 6 · 汇编
 
 输出追溯矩阵并逐条对齐 `REQ-xx → 卡片(C-xx) → task_id → AC-id → evidence/<AC-id>.md → 最终状态`；断链写“未闭环”。另附两行：评审轮次（`loop_count=N`、逐轮 verdict、每轮 BLOCKED 的原任务与整改步骤）和整改映射（`finding（轮次#序号）→ 原 task_id / 整改 step_id → 复评结论`）。
+
+关单后主理人按「单卡单候选工作树与回收」收尾：核 `closed/completed`、无阻塞与在办租约，归档证据与哈希，获准后授权集成；验证产物后回收确属本卡、无人使用且无未归档变更的树，报告已关单/已集成/已回收及遗留。
 
 ## 单 agent 直调路由
 
