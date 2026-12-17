@@ -52,6 +52,7 @@ cw-alm/
 | Codex 原生专家团 | `~/.codex/agents/callwarden-alm-*.toml` + `~/.codex/skills/callwarden-alm/` | `python tools/mount.py --apply --host codex-expert` |
 | Trae CN | `~/.trae-cn/skills/<pkg>/`（标记文件存在才装） | `python tools/mount.py --apply --host trae` / `powershell -File skills/<pkg>/install.ps1` |
 | Antigravity | `~/.gemini/config/plugins/callwarden-alm/` | `python tools/mount.py --apply --host antigravity` |
+| VS Code Copilot | `~/.copilot/skills/<pkg>/` | `python tools/mount.py --apply --host vscode` |
 
 WorkBuddy 原生挂载同步市场目录和版本化 `cache/`，并自动把专家登记到
 `my-experts/.codebuddy-plugin/marketplace.json`。新会话从缓存副本加载专家包。

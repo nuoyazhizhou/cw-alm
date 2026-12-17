@@ -127,6 +127,7 @@ PORTABLE_HOSTS = {
     "windsurf": HostProfile(".codeium/windsurf", ".windsurf", "Windsurf Editor 技能", agent_format=""),
     "qoderwork": HostProfile(".qoderwork", None, "QoderWork 中外版共用技能", agent_format=""),
     "comate": HostProfile(".comate", ".comate", "Comate IDE 技能", agent_format=""),
+    "vscode": HostProfile(".copilot", ".github", "VS Code Copilot 技能", agent_format=""),
 }
 HOSTS = ("all", "skills", "expert", "codex", "codex-expert", "trae", "antigravity", *PORTABLE_HOSTS)
 
