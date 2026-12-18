@@ -895,6 +895,13 @@ def uninstall(host: str, json_output: bool, project: Path | None = None) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    help_aliases = {"?", "-?", "--?", "/?", "-h", "--h", "/h", "h",
+                    "help", "-help", "--help", "/help"}
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if len(raw_argv) == 1 and raw_argv[0].lower() in help_aliases:
+        argv = ["--help"]
+    else:
+        argv = ["--help" if item.lower() in help_aliases else item for item in raw_argv]
     parser = argparse.ArgumentParser(
         description="挂载跨宿主技能包与专家团，并检查漂移",
         formatter_class=argparse.RawTextHelpFormatter,
