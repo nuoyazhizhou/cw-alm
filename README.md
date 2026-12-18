@@ -55,7 +55,7 @@ cw-alm/
 | VS Code Copilot | `~/.copilot/skills/<pkg>/` | `python tools/mount.py --apply --host vscode` |
 
 项目级通用挂载器配置为 `mount.config.json`；宿主清单以
-`C:\git_work\agent-commons\mount-hosts.json` 为共享事实源。
+[agent-commons/mount-hosts.json](https://github.com/nuoyazhizhou/agent-commons/blob/main/mount-hosts.json) 为共享事实源。
 
 WorkBuddy 原生挂载同步市场目录和版本化 `cache/`，并自动把专家登记到
 `my-experts/.codebuddy-plugin/marketplace.json`。新会话从缓存副本加载专家包。
