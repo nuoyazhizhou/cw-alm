@@ -122,9 +122,9 @@ WorkBuddy 原生挂载同步市场目录和版本化 `cache/`，并自动把专�
 指定宿主时默认使用用户范围。加 `--project` 将同一套内容安装到指定的现有目录，各模式使用同一个路径。
 
 ```powershell
-python tools/mount.py --apply --host cursor --project C:\scratch\cw-demo
-python tools/mount.py --check --host cursor --project C:\scratch\cw-demo
-python tools/mount.py --uninstall --host cursor --project C:\scratch\cw-demo
+python tools/mount.py --apply --host cursor --project <project-dir>
+python tools/mount.py --check --host cursor --project <project-dir>
+python tools/mount.py --uninstall --host cursor --project <project-dir>
 ```
 
 这些目标安装前检查同名自定义文件，卸载只清理可识别的本仓文件。Qoder 中外版的用户目录独立，项目范围共用 `.qoder`。`--host all` 额外处理已识别配置目录或已挂载的上表目标，单宿主命令可直接指定目标。
